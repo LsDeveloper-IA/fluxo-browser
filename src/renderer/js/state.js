@@ -1,0 +1,655 @@
+// Modelo de dados do Fluxo e todas as ações que mudam o estado.
+//
+// Conceitos:
+//  - Perfil: contas, cookies, histórico e favoritos. Cada perfil é uma
+//    partição de sessão do Chromium (persist:fluxo-<id>), isolada das outras.
+//  - Space: aponta para um perfil e guarda a própria tela: abas fixadas,
+//    abas de "Hoje", splits e o que está à vista.
+//  - Split: até 4 abas lado a lado; aparece como uma entrada só na barra.
+//  - Arquivo: para onde vão as abas fechadas (⌘W) e as soltas há 12 h.
+import { uid, toUrl, titleOf } from './util.js';
+
+export const COLORS = [
+  { id: 'anil', name: 'Anil', accent: '#4F5BD5', tint: '#E6E8F8', ink: '#232A66' },
+  { id: 'verde', name: 'Verde', accent: '#1D7354', tint: '#DFF0E8', ink: '#0F3D2C' },
+  { id: 'terracota', name: 'Terracota', accent: '#B04A25', tint: '#F6E7DF', ink: '#5A2410' },
+  { id: 'roxo', name: 'Roxo', accent: '#7444A8', tint: '#EEE7F7', ink: '#3A1F5C' },
+  { id: 'petroleo', name: 'Petróleo', accent: '#0F6A87', tint: '#E0EFF4', ink: '#0B3A4A' },
+  { id: 'vinho', name: 'Vinho', accent: '#A3355F', tint: '#F6E3EB', ink: '#4D1530' },
+  { id: 'ambar', name: 'Âmbar', accent: '#8A5A00', tint: '#F5EEDC', ink: '#45300A' },
+  { id: 'grafite', name: 'Grafite', accent: '#4A4F59', tint: '#EBECEE', ink: '#22252B' },
+];
+export const colorOf = (space) => COLORS.find((c) => c.id === space?.color) || COLORS[0];
+
+export const MAX_PANES = 4;
+export const AUTO_ARCHIVE_MS = 12 * 60 * 60 * 1000;
+const HISTORY_LIMIT = 1500;
+const ARCHIVE_LIMIT = 1000;
+
+function freshState() {
+  const p1 = uid('p');
+  const p2 = uid('p');
+  const s1 = uid('sp');
+  const s2 = uid('sp');
+  return {
+    v: 1,
+    profiles: {
+      [p1]: { id: p1, name: 'Perfil de Pessoal', favorites: [] },
+      [p2]: { id: p2, name: 'Perfil de Trabalho', favorites: [] },
+    },
+    spaces: [
+      { id: s1, name: 'Pessoal', color: 'anil', profileId: p1, pinned: [], items: [], view: null },
+      { id: s2, name: 'Trabalho', color: 'verde', profileId: p2, pinned: [], items: [], view: null },
+    ],
+    tabs: {},
+    splits: {},
+    archive: [],
+    history: {},
+    current: s1,
+    sidebarHidden: false,
+  };
+}
+
+// Corrige dados velhos ou quebrados ao carregar.
+function sanitize(s) {
+  if (!s || s.v !== 1 || !Array.isArray(s.spaces) || !s.spaces.length) return freshState();
+  s.tabs ||= {};
+  s.splits ||= {};
+  s.archive ||= [];
+  s.history ||= {};
+  s.profiles ||= {};
+  for (const sp of s.spaces) {
+    if (!s.profiles[sp.profileId]) s.profiles[sp.profileId] = { id: sp.profileId, name: 'Perfil de ' + sp.name, favorites: [] };
+    sp.pinned = (sp.pinned || []).filter((id) => s.tabs[id]);
+    sp.items = (sp.items || []).filter((id) => s.tabs[id] || s.splits[id]);
+  }
+  for (const sp of Object.values(s.splits)) {
+    sp.panes = sp.panes.filter((id) => id && s.tabs[id]);
+    sp.focus = Math.min(sp.focus || 0, Math.max(0, sp.panes.length - 1));
+  }
+  // Split com menos de 2 painéis vira aba comum.
+  for (const split of Object.values(s.splits)) {
+    if (split.panes.length >= 2) continue;
+    const space = s.spaces.find((x) => x.id === split.spaceId);
+    delete s.splits[split.id];
+    if (!space) continue;
+    const i = space.items.indexOf(split.id);
+    const keep = split.panes.filter((id) => !space.pinned.includes(id));
+    if (i >= 0) space.items.splice(i, 1, ...keep);
+    if (space.view === split.id) space.view = split.panes[0] || null;
+  }
+  for (const sp of s.spaces) {
+    if (sp.view && !s.tabs[sp.view] && !s.splits[sp.view]) sp.view = null;
+  }
+  if (!s.spaces.find((x) => x.id === s.current)) s.current = s.spaces[0].id;
+  return s;
+}
+
+// ---------- Store ----------
+export const S = { data: freshState() };
+// Estado de execução: não vai para o disco.
+export const rt = {
+  overlay: null, // { type: 'search'|'archive'|'space'|'find', ... }
+  loading: {}, // tabId -> bool
+  nav: {}, // tabId -> { back, forward }
+  slide: 0, // direção da animação ao trocar de Space
+  toast: null,
+  fullscreen: false,
+  peek: false,
+};
+
+const listeners = new Set();
+export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+let saveTimer = null;
+export function commit({ save = true } = {}) {
+  listeners.forEach((fn) => fn());
+  if (save) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => window.fluxo?.saveState(S.data), 150);
+  }
+}
+
+// Efeitos colaterais nas páginas, fornecidos por app.js.
+export const fx = {
+  destroy: () => {}, navigate: () => {}, focus: () => {}, goBack: () => {}, goForward: () => {}, reload: () => {},
+};
+
+export async function load() {
+  const saved = await window.fluxo?.loadState();
+  S.data = sanitize(saved);
+  autoArchive();
+  commit({ save: !saved });
+}
+
+// ---------- Leitura ----------
+export const d = () => S.data;
+export const space = (id = S.data.current) => S.data.spaces.find((x) => x.id === id);
+export const profileOf = (sp = space()) => S.data.profiles[sp.profileId];
+export const tab = (id) => S.data.tabs[id];
+export const split = (id) => S.data.splits[id];
+export const partitionOf = (spaceId) => 'persist:fluxo-' + space(spaceId).profileId;
+
+export function currentSplit(sp = space()) {
+  return sp.view && S.data.splits[sp.view] ? S.data.splits[sp.view] : null;
+}
+
+// A aba que recebe os comandos (a do painel em foco, se houver split).
+export function focusedTabId(sp = space()) {
+  const g = currentSplit(sp);
+  if (g) return g.panes[g.focus] || null;
+  return sp.view && S.data.tabs[sp.view] ? sp.view : null;
+}
+
+export function splitOfTab(tid) {
+  return Object.values(S.data.splits).find((g) => g.panes.includes(tid)) || null;
+}
+
+export function spaceIsEmpty(sp) {
+  return !sp.view && sp.items.length === 0 && sp.pinned.length === 0;
+}
+
+// Abas visíveis agora: [{ tabId|null, index }]
+export function visiblePanes(sp = space()) {
+  const g = currentSplit(sp);
+  if (g) return g.panes.map((id, i) => ({ id, i, focused: i === g.focus }));
+  if (sp.view) return [{ id: sp.view, i: 0, focused: true }];
+  return [];
+}
+
+// ---------- Ações de abas ----------
+function makeTab(spaceId, url, extra = {}) {
+  const t = { id: uid('t'), spaceId, url, title: '', favicon: '', lastActive: Date.now(), ...extra };
+  S.data.tabs[t.id] = t;
+  return t;
+}
+
+function touch(tid) {
+  const t = S.data.tabs[tid];
+  if (t) t.lastActive = Date.now();
+}
+
+export function addHistory(tid, url, title) {
+  const t = S.data.tabs[tid];
+  if (!t || !/^https?:/.test(url)) return;
+  const pid = space(t.spaceId)?.profileId;
+  if (!pid) return;
+  const list = (S.data.history[pid] ||= []);
+  const i = list.findIndex((h) => h.url === url);
+  const prev = i >= 0 ? list.splice(i, 1)[0] : null;
+  list.unshift({ url, title: title || prev?.title || '', at: Date.now(), n: (prev?.n || 0) + 1 });
+  if (list.length > HISTORY_LIMIT) list.length = HISTORY_LIMIT;
+}
+
+// Abre uma aba nova no Space atual e mostra.
+export function openTab(input, { spaceId = S.data.current, after = null, background = false } = {}) {
+  const url = toUrl(input);
+  if (!url) return null;
+  const sp = space(spaceId);
+  const t = makeTab(sp.id, url);
+  const at = after ? sp.items.indexOf(itemOf(after, sp)) : -1;
+  if (at >= 0) sp.items.splice(at + 1, 0, t.id);
+  else sp.items.unshift(t.id);
+  if (!background) sp.view = t.id;
+  commit();
+  return t;
+}
+
+// Item da barra (aba ou split) que contém a aba.
+function itemOf(tid, sp) {
+  const g = splitOfTab(tid);
+  return g && sp.items.includes(g.id) ? g.id : tid;
+}
+
+export function navigateFocused(input) {
+  const url = toUrl(input);
+  const tid = focusedTabId();
+  if (!url) return;
+  if (!tid) { openTab(url); return; }
+  S.data.tabs[tid].url = url;
+  fx.navigate(tid, url);
+  commit();
+}
+
+// Mostra uma aba (entra no split dela, se estiver num).
+export function revealTab(tid) {
+  const t = S.data.tabs[tid];
+  if (!t) return;
+  if (t.spaceId !== S.data.current) setCurrentSpace(t.spaceId);
+  const sp = space(t.spaceId);
+  const g = splitOfTab(tid);
+  if (g) { sp.view = g.id; g.focus = g.panes.indexOf(tid); } else sp.view = tid;
+  touch(tid);
+  commit();
+  fx.focus(tid);
+}
+
+export function showItem(itemId) {
+  const sp = space();
+  if (S.data.splits[itemId]) {
+    sp.view = itemId;
+    const g = S.data.splits[itemId];
+    g.panes.forEach(touch);
+    commit();
+    fx.focus(g.panes[g.focus]);
+  } else revealTab(itemId);
+}
+
+// ⌘W: arquiva. Aba fixada só volta ao endereço original e descarrega.
+export function archiveTab(tid, { toast = true } = {}) {
+  const t = S.data.tabs[tid];
+  if (!t) return;
+  const sp = space(t.spaceId);
+  if (sp.pinned.includes(tid)) {
+    fx.destroy(tid);
+    t.url = t.pinnedUrl || t.url;
+    const g = splitOfTab(tid);
+    if (g) removeFromSplit(g, tid, sp);
+    else if (sp.view === tid) sp.view = nextView(sp, tid);
+    commit();
+    return;
+  }
+  const g = splitOfTab(tid);
+  const nextAfter = g ? null : nextView(sp, tid);
+  if (g) removeFromSplit(g, tid, sp);
+  sp.items = sp.items.filter((x) => x !== tid);
+  if (!g && sp.view === tid) sp.view = nextAfter;
+  const entry = { id: uid('a'), url: t.url, title: titleOf(t), favicon: t.favicon, spaceId: sp.id, profileId: sp.profileId, at: Date.now() };
+  S.data.archive.unshift(entry);
+  if (S.data.archive.length > ARCHIVE_LIMIT) S.data.archive.length = ARCHIVE_LIMIT;
+  delete S.data.tabs[tid];
+  fx.destroy(tid);
+  if (toast) showToast(`“${entry.title}” foi para o arquivo`, { label: 'Desfazer', run: () => restoreArchived(entry.id) });
+  commit();
+}
+
+// Próxima coisa a mostrar quando a atual some: o vizinho de baixo na lista.
+function nextView(sp, leaving) {
+  const list = sp.items.filter((x) => x !== leaving);
+  const i = sp.items.indexOf(leaving);
+  if (i < 0) {
+    const pi = sp.pinned.indexOf(leaving);
+    return sp.pinned.filter((x) => x !== leaving)[pi] || list[0] || null;
+  }
+  return list[Math.min(i, list.length - 1)] || null;
+}
+
+function removeFromSplit(g, tid, sp) {
+  const i = g.panes.indexOf(tid);
+  g.panes.splice(i, 1);
+  g.focus = Math.max(0, Math.min(g.focus >= i ? g.focus - 1 : g.focus, g.panes.length - 1));
+  if (g.panes.length < 2) dissolveSplit(g.id, sp);
+}
+
+export function archiveFocused() {
+  const tid = focusedTabId();
+  const sp = space();
+  const g = currentSplit(sp);
+  if (g && !tid) { closePane(g.id, g.focus); return; }
+  if (tid) archiveTab(tid);
+}
+
+export function archiveToday() {
+  const sp = space();
+  const ids = [];
+  for (const item of sp.items) {
+    if (S.data.splits[item]) ids.push(...S.data.splits[item].panes.filter(Boolean));
+    else ids.push(item);
+  }
+  const n = ids.length;
+  ids.forEach((id) => archiveTab(id, { toast: false }));
+  if (n) showToast(`${n} ${n === 1 ? 'aba foi' : 'abas foram'} para o arquivo`);
+  commit();
+}
+
+export function restoreArchived(entryId, { intoSpace } = {}) {
+  const i = S.data.archive.findIndex((a) => a.id === entryId);
+  if (i < 0) return;
+  const a = S.data.archive.splice(i, 1)[0];
+  let target = intoSpace || a.spaceId;
+  if (!space(target)) target = S.data.current;
+  if (target !== S.data.current) setCurrentSpace(target);
+  const t = makeTab(target, a.url, { title: a.title, favicon: a.favicon });
+  const sp = space(target);
+  sp.items.unshift(t.id);
+  sp.view = t.id;
+  rt.overlay = null;
+  commit();
+  fx.focus(t.id);
+}
+
+export function restoreLast() {
+  const a = S.data.archive[0];
+  if (a) restoreArchived(a.id);
+}
+
+export function togglePin(tid = focusedTabId()) {
+  const t = S.data.tabs[tid];
+  if (!t) return;
+  const sp = space(t.spaceId);
+  if (sp.pinned.includes(tid)) {
+    sp.pinned = sp.pinned.filter((x) => x !== tid);
+    if (!splitOfTab(tid)) sp.items.unshift(tid);
+    delete t.pinnedUrl;
+    showToast('Aba desafixada');
+  } else {
+    sp.pinned.push(tid);
+    sp.items = sp.items.filter((x) => x !== tid);
+    t.pinnedUrl = t.url;
+    showToast('Aba fixada neste Space');
+  }
+  commit();
+}
+
+export function isFavorite(url, sp = space()) {
+  return !!profileOf(sp).favorites.find((f) => f.url === url);
+}
+
+export function toggleFavorite(tid = focusedTabId()) {
+  const t = S.data.tabs[tid];
+  if (!t) return;
+  const prof = profileOf(space(t.spaceId));
+  const i = prof.favorites.findIndex((f) => f.url === t.url);
+  if (i >= 0) {
+    prof.favorites.splice(i, 1);
+    showToast('Removida dos favoritos');
+  } else {
+    prof.favorites.push({ id: uid('f'), url: t.url, title: titleOf(t), favicon: t.favicon });
+    showToast(`Favorita em todos os Spaces do perfil “${prof.name}”`);
+  }
+  commit();
+}
+
+export function removeFavorite(fid) {
+  const prof = profileOf();
+  prof.favorites = prof.favorites.filter((f) => f.id !== fid);
+  commit();
+}
+
+// Favorito: se já há uma aba desse site, vai até ela; se não, abre.
+export function openFavorite(fav) {
+  const sp = space();
+  const host = (u) => { try { return new URL(u).host; } catch { return u; } };
+  const all = [...sp.pinned, ...sp.items.flatMap((id) => (S.data.splits[id] ? S.data.splits[id].panes : [id]))].filter(Boolean);
+  const hit = all.find((id) => S.data.tabs[id]?.url === fav.url) || all.find((id) => host(S.data.tabs[id]?.url) === host(fav.url));
+  if (hit) revealTab(hit);
+  else openTab(fav.url);
+}
+
+export function duplicateTab(tid) {
+  const t = S.data.tabs[tid];
+  if (t) openTab(t.url, { spaceId: t.spaceId, after: tid });
+}
+
+export function updateTab(tid, patch) {
+  const t = S.data.tabs[tid];
+  if (!t) return;
+  let changed = false;
+  for (const k of Object.keys(patch)) if (t[k] !== patch[k]) { t[k] = patch[k]; changed = true; }
+  if (changed) commit();
+}
+
+// Reordenar arrastando: move uma aba para fixadas/hoje numa posição.
+export function moveItem(itemId, zone, index) {
+  const sp = space();
+  const isSplit = !!S.data.splits[itemId];
+  if (zone === 'pinned' && isSplit) return;
+  const wasPinned = sp.pinned.includes(itemId);
+  sp.pinned = sp.pinned.filter((x) => x !== itemId);
+  sp.items = sp.items.filter((x) => x !== itemId);
+  const list = zone === 'pinned' ? sp.pinned : sp.items;
+  list.splice(Math.max(0, Math.min(index, list.length)), 0, itemId);
+  const t = S.data.tabs[itemId];
+  if (t && zone === 'pinned' && !wasPinned) t.pinnedUrl = t.url;
+  if (t && zone !== 'pinned' && wasPinned) delete t.pinnedUrl;
+  commit();
+}
+
+// ---------- Split view ----------
+// ⌘\: sem split, cria um com a aba atual + um painel vazio; com split, adiciona painel.
+export function addPane() {
+  const sp = space();
+  let g = currentSplit(sp);
+  if (g) {
+    if (g.panes.length >= MAX_PANES) { showToast(`O split vai até ${MAX_PANES} painéis`); return false; }
+    if (g.panes.includes(null)) { g.focus = g.panes.indexOf(null); commit(); return true; }
+    g.panes.push(null);
+    g.focus = g.panes.length - 1;
+    commit();
+    return true;
+  }
+  const cur = sp.view && S.data.tabs[sp.view] ? sp.view : null;
+  if (!cur) return false;
+  g = { id: uid('s'), spaceId: sp.id, panes: [cur, null], focus: 1 };
+  S.data.splits[g.id] = g;
+  const at = sp.items.indexOf(cur);
+  if (at >= 0) sp.items.splice(at, 1, g.id);
+  else sp.items.unshift(g.id);
+  sp.view = g.id;
+  commit();
+  return true;
+}
+
+// Preenche o painel em foco (vazio ou não) com um endereço.
+export function fillFocusedPane(input) {
+  const sp = space();
+  const g = currentSplit(sp);
+  const url = toUrl(input);
+  if (!g || !url) return openTab(input);
+  const old = g.panes[g.focus];
+  const t = makeTab(sp.id, url);
+  g.panes[g.focus] = t.id;
+  if (old) { const at = sp.items.indexOf(g.id); sp.items.splice(at + 1, 0, old); }
+  commit();
+  fx.focus(t.id);
+  return t;
+}
+
+// Leva uma aba que já existe para o painel em foco.
+export function placeTabInFocusedPane(tid) {
+  const sp = space();
+  const g = currentSplit(sp);
+  if (!g || splitOfTab(tid) || !S.data.tabs[tid]) { revealTab(tid); return; }
+  const old = g.panes[g.focus];
+  g.panes[g.focus] = tid;
+  sp.items = sp.items.filter((x) => x !== tid);
+  if (old && !sp.pinned.includes(old)) sp.items.splice(sp.items.indexOf(g.id) + 1, 0, old);
+  touch(tid);
+  commit();
+  fx.focus(tid);
+}
+
+// Abre um link ao lado da aba de origem.
+export function openInSplit(input, fromTid = focusedTabId()) {
+  const url = toUrl(input);
+  if (!url) return;
+  const src = S.data.tabs[fromTid];
+  if (src && src.spaceId !== S.data.current) revealTab(fromTid);
+  const sp = space();
+  let g = currentSplit(sp);
+  if (g && g.panes.length >= MAX_PANES) { openTab(url, { after: fromTid }); return; }
+  if (!g) {
+    if (!sp.view) { openTab(url); return; }
+    addPane();
+    g = currentSplit(sp);
+  } else {
+    g.panes.push(null);
+    g.focus = g.panes.length - 1;
+  }
+  fillFocusedPane(url);
+}
+
+export function focusPane(splitId, i) {
+  const g = S.data.splits[splitId];
+  if (!g || g.focus === i) return;
+  g.focus = i;
+  if (g.panes[i]) touch(g.panes[i]);
+  commit();
+}
+
+// Fecha o painel: a aba volta para a lista (não é arquivada).
+export function closePane(splitId, i) {
+  const g = S.data.splits[splitId];
+  if (!g) return;
+  const sp = space(g.spaceId);
+  const tid = g.panes[i];
+  g.panes.splice(i, 1);
+  g.focus = Math.max(0, Math.min(g.focus > i ? g.focus - 1 : g.focus, g.panes.length - 1));
+  if (tid && !sp.pinned.includes(tid)) {
+    const at = sp.items.indexOf(g.id);
+    sp.items.splice(at + 1, 0, tid);
+  }
+  if (g.panes.length < 2) dissolveSplit(g.id, sp);
+  commit();
+}
+
+export function dissolveSplit(splitId, sp = space()) {
+  const g = S.data.splits[splitId];
+  if (!g) return;
+  const keep = g.panes.filter((id) => id && !sp.pinned.includes(id));
+  const at = sp.items.indexOf(g.id);
+  if (at >= 0) sp.items.splice(at, 1, ...keep);
+  if (sp.view === g.id) sp.view = g.panes[g.focus] || g.panes.find(Boolean) || null;
+  delete S.data.splits[splitId];
+  commit();
+}
+
+// Esc com painel vazio: o painel some (nada de aba vazia).
+export function dropEmptyPane() {
+  const sp = space();
+  const g = currentSplit(sp);
+  if (!g) return;
+  const i = g.panes.indexOf(null);
+  if (i >= 0) closePane(g.id, i);
+}
+
+// ---------- Spaces ----------
+function setCurrentSpace(id) {
+  const from = S.data.spaces.findIndex((x) => x.id === S.data.current);
+  const to = S.data.spaces.findIndex((x) => x.id === id);
+  rt.slide = to > from ? 1 : -1;
+  S.data.current = id;
+}
+
+export function goSpace(id) {
+  if (!space(id) || id === S.data.current) return;
+  // Não deixa painel vazio para trás.
+  dropEmptyPaneSilently();
+  setCurrentSpace(id);
+  const sp = space();
+  rt.overlay = spaceIsEmpty(sp) ? { type: 'search', mode: 'new' } : null;
+  commit();
+  const tid = focusedTabId(sp);
+  if (tid) { touch(tid); fx.focus(tid); }
+}
+
+function dropEmptyPaneSilently() {
+  const g = currentSplit();
+  if (g && g.panes.includes(null)) closePane(g.id, g.panes.indexOf(null));
+}
+
+export function goSpaceIndex(i) {
+  const sp = S.data.spaces[i];
+  if (sp) goSpace(sp.id);
+}
+
+export function cycleSpace(dir) {
+  const n = S.data.spaces.length;
+  const i = S.data.spaces.findIndex((x) => x.id === S.data.current);
+  goSpace(S.data.spaces[(i + dir + n) % n].id);
+}
+
+// profile: 'new' cria um perfil isolado; ou o id de um perfil existente.
+export function createSpace({ name, color, profile }) {
+  const nm = (name || '').trim() || 'Novo Space';
+  let pid = profile;
+  if (!pid || pid === 'new' || !S.data.profiles[pid]) {
+    pid = uid('p');
+    S.data.profiles[pid] = { id: pid, name: 'Perfil de ' + nm, favorites: [] };
+  }
+  const sp = { id: uid('sp'), name: nm, color: color || COLORS[S.data.spaces.length % COLORS.length].id, profileId: pid, pinned: [], items: [], view: null };
+  S.data.spaces.push(sp);
+  setCurrentSpace(sp.id);
+  rt.overlay = { type: 'search', mode: 'new' };
+  commit();
+  return sp;
+}
+
+export function updateSpace(id, { name, color }) {
+  const sp = space(id);
+  if (!sp) return;
+  if (name && name.trim()) sp.name = name.trim();
+  if (color) sp.color = color;
+  commit();
+}
+
+export async function deleteSpace(id) {
+  if (S.data.spaces.length <= 1) { showToast('O Fluxo precisa de pelo menos um Space'); return; }
+  const sp = space(id);
+  if (!sp) return;
+  const tabIds = Object.values(S.data.tabs).filter((t) => t.spaceId === id).map((t) => t.id);
+  tabIds.forEach((tid) => { fx.destroy(tid); delete S.data.tabs[tid]; });
+  Object.values(S.data.splits).filter((g) => g.spaceId === id).forEach((g) => delete S.data.splits[g.id]);
+  S.data.archive = S.data.archive.filter((a) => a.spaceId !== id);
+  S.data.spaces = S.data.spaces.filter((x) => x.id !== id);
+  const orphan = !S.data.spaces.some((x) => x.profileId === sp.profileId);
+  if (orphan) {
+    delete S.data.profiles[sp.profileId];
+    delete S.data.history[sp.profileId];
+    window.fluxo?.clearProfile(sp.profileId);
+  }
+  if (S.data.current === id) S.data.current = S.data.spaces[0].id;
+  showToast(`Space “${sp.name}” excluído${orphan ? ' com os dados do perfil' : ''}`);
+  commit();
+}
+
+export function moveSpace(id, dir) {
+  const i = S.data.spaces.findIndex((x) => x.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= S.data.spaces.length) return;
+  const [sp] = S.data.spaces.splice(i, 1);
+  S.data.spaces.splice(j, 0, sp);
+  commit();
+}
+
+export function toggleSidebar() {
+  S.data.sidebarHidden = !S.data.sidebarHidden;
+  rt.peek = false;
+  commit();
+}
+
+// ---------- Arquivamento automático ----------
+// Abas soltas (não fixadas) sem uso há 12 h vão para o arquivo.
+export function autoArchive() {
+  const now = Date.now();
+  for (const sp of S.data.spaces) {
+    const visible = new Set(visiblePanes(sp).map((p) => p.id));
+    for (const item of [...sp.items]) {
+      const ids = S.data.splits[item] ? S.data.splits[item].panes.filter(Boolean) : [item];
+      const stale = ids.every((tid) => {
+        const t = S.data.tabs[tid];
+        return t && !visible.has(tid) && now - (t.lastActive || 0) > AUTO_ARCHIVE_MS;
+      });
+      if (stale && ids.length) ids.forEach((tid) => archiveTab(tid, { toast: false }));
+    }
+  }
+}
+
+export function markActive(tid) { touch(tid); }
+
+// ---------- Overlays e avisos ----------
+export function openOverlay(o) { rt.overlay = o; commit({ save: false }); }
+export function closeOverlay() {
+  const o = rt.overlay;
+  rt.overlay = null;
+  if (o?.type === 'search' && o.mode === 'pane') dropEmptyPane();
+  commit({ save: false });
+  const tid = focusedTabId();
+  if (tid) fx.focus(tid);
+}
+
+let toastTimer = null;
+export function showToast(text, action = null) {
+  rt.toast = { text, action, id: Date.now() };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { rt.toast = null; commit({ save: false }); }, action ? 5000 : 2600);
+}

@@ -1,0 +1,127 @@
+// Camada das páginas.
+// Cada aba tem um <webview> que vive numa camada fixa e nunca muda de lugar
+// no DOM (mover um webview no DOM recarrega a página). A interface desenha
+// "slots" vazios e esta camada posiciona cada página por cima do seu slot.
+// Trocar de Space ou de aba só mostra/esconde páginas: nada recarrega.
+
+export class WebviewLayer {
+  constructor(root, events) {
+    this.root = root;
+    this.events = events; // { title, favicon, navigate, loading, nav, found, ready }
+    this.views = new Map(); // tabId -> { wrap, wv, wcId, ready, pendingUrl, zoom }
+    this.raf = 0;
+  }
+
+  has(tid) { return this.views.has(tid); }
+  get(tid) { return this.views.get(tid)?.wv || null; }
+
+  tabByWcId(wcId) {
+    for (const [tid, v] of this.views) if (v.wcId === wcId) return tid;
+    return null;
+  }
+
+  ensure(tab, partition) {
+    let v = this.views.get(tab.id);
+    if (v) return v;
+    const wrap = document.createElement('div');
+    wrap.className = 'page';
+    const wv = document.createElement('webview');
+    wv.setAttribute('partition', partition);
+    wv.setAttribute('allowpopups', '');
+    wv.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes');
+    wv.setAttribute('src', tab.url || 'about:blank');
+    wrap.appendChild(wv);
+    v = { wrap, wv, wcId: null, ready: false, zoom: 0 };
+    this.views.set(tab.id, v);
+    this.bind(tab.id, v);
+    this.root.appendChild(wrap);
+    return v;
+  }
+
+  bind(tid, v) {
+    const { wv } = v;
+    const ev = this.events;
+    const navState = () => {
+      if (!v.ready) return;
+      ev.nav(tid, { back: wv.canGoBack(), forward: wv.canGoForward() });
+    };
+    wv.addEventListener('dom-ready', () => {
+      if (!v.ready) {
+        v.ready = true;
+        v.wcId = wv.getWebContentsId();
+        ev.ready(tid, v.wcId);
+        if (v.zoom) wv.setZoomLevel(v.zoom);
+      }
+      navState();
+    });
+    wv.addEventListener('page-title-updated', (e) => ev.title(tid, e.title));
+    wv.addEventListener('page-favicon-updated', (e) => ev.favicon(tid, e.favicons?.[0] || ''));
+    wv.addEventListener('did-navigate', (e) => { ev.navigate(tid, e.url, true); navState(); });
+    wv.addEventListener('did-navigate-in-page', (e) => { if (e.isMainFrame) { ev.navigate(tid, e.url, false); navState(); } });
+    wv.addEventListener('did-start-loading', () => ev.loading(tid, true));
+    wv.addEventListener('did-stop-loading', () => { ev.loading(tid, false); navState(); });
+    wv.addEventListener('did-fail-load', (e) => { if (e.isMainFrame && e.errorCode !== -3) ev.loading(tid, false); });
+    wv.addEventListener('found-in-page', (e) => ev.found(tid, e.result));
+    wv.addEventListener('focus', () => ev.focus(tid));
+  }
+
+  destroy(tid) {
+    const v = this.views.get(tid);
+    if (!v) return;
+    v.wrap.remove();
+    this.views.delete(tid);
+  }
+
+  navigate(tid, url) {
+    const v = this.views.get(tid);
+    if (!v) return;
+    if (v.ready) v.wv.loadURL(url).catch(() => {});
+    else v.wv.setAttribute('src', url);
+  }
+
+  call(tid, fn) {
+    const v = this.views.get(tid);
+    if (v && v.ready) {
+      try { fn(v.wv, v); } catch (err) { console.warn('[fluxo]', err); }
+    }
+  }
+
+  focus(tid) {
+    const v = this.views.get(tid);
+    if (v) requestAnimationFrame(() => v.wv.focus());
+  }
+
+  // Posiciona as páginas sobre os slots visíveis; o resto fica escondido.
+  sync(ensureFor = this.ensureFor) {
+    const base = this.root.getBoundingClientRect();
+    const shown = new Set();
+    document.querySelectorAll('.slot[data-tab]').forEach((slot) => {
+      const tid = slot.dataset.tab;
+      const v = this.views.get(tid) || ensureFor(tid);
+      if (!v) return;
+      const r = slot.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      shown.add(tid);
+      const s = v.wrap.style;
+      s.transform = `translate(${Math.round(r.left - base.left)}px, ${Math.round(r.top - base.top)}px)`;
+      s.width = Math.round(r.width) + 'px';
+      s.height = Math.round(r.height) + 'px';
+      s.borderRadius = getComputedStyle(slot).borderRadius;
+      if (!v.shown) { v.wrap.classList.add('shown'); v.shown = true; }
+    });
+    for (const [tid, v] of this.views) {
+      if (!shown.has(tid) && v.shown) { v.wrap.classList.remove('shown'); v.shown = false; }
+    }
+  }
+
+  // Durante animações de layout, reposiciona a cada quadro por um tempo.
+  follow(ensureFor = this.ensureFor, ms = 450) {
+    const until = performance.now() + ms;
+    cancelAnimationFrame(this.raf);
+    const step = () => {
+      this.sync(ensureFor);
+      if (performance.now() < until) this.raf = requestAnimationFrame(step);
+    };
+    step();
+  }
+}
