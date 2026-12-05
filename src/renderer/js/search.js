@@ -14,6 +14,7 @@ export function commands() {
       ? { label: 'Adicionar painel ao split', key: MOD + '\\', hide: g.panes.length >= A.MAX_PANES, run: () => paneSearch() }
       : { label: 'Abrir split view', key: MOD + '\\', hide: !sp.view, run: () => paneSearch() },
     { label: 'Desfazer split', hide: !g, run: () => A.dissolveSplit(g.id) },
+    { label: 'Fechar painel em foco (a aba volta para a lista)', hide: !g, run: () => A.closePane(g.id, g.focus) },
     { label: sp.pinned.includes(tid) ? 'Desafixar aba' : 'Fixar aba neste Space', key: MOD + 'D', hide: !t, run: () => A.togglePin(tid) },
     { label: t && A.isFavorite(t.url) ? 'Remover dos favoritos' : 'Favoritar aba (vale para o perfil)', key: MOD + SHIFT + 'D', hide: !t, run: () => A.toggleFavorite(tid) },
     { label: 'Copiar endereço', key: MOD + SHIFT + 'C', hide: !t, run: () => { window.fluxo.copyText(t.url); A.showToast('Endereço copiado'); } },

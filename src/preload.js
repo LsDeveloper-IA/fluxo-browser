@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('fluxo', {
   saveState: (data) => ipcRenderer.send('state:save', data),
   popupMenu: (items) => ipcRenderer.invoke('menu:popup', items),
   setTheme: (theme) => ipcRenderer.send('win:theme', theme),
+  setTrafficLights: (show) => ipcRenderer.send('win:lights', !!show),
   openDevTools: (wcId) => ipcRenderer.send('guest:devtools', wcId),
   copyText: (text) => ipcRenderer.send('clipboard:write', text),
   clearProfile: (id) => ipcRenderer.invoke('profile:clear', id),

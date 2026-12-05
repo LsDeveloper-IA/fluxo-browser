@@ -33,8 +33,9 @@ Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
   A pesquisa sugere "ir para a aba" (inclusive em outros Spaces), favoritos,
   histórico do perfil, abas do arquivo e comandos.
 - **Split view**: ⌘\ cria o split com a aba atual e abre a pesquisa para o
-  novo painel; até 4 painéis (2x2 no quarto). Só o painel em foco mostra os
-  controles completos. O split aparece como uma entrada só na barra lateral.
+  novo painel; até 4 painéis (2x2 no quarto). As páginas ocupam a área toda,
+  sem barra de endereço própria: o endereço fica só na barra lateral, e o
+  painel em foco ganha uma borda na cor do Space. O split aparece como uma entrada só na barra lateral.
   Fechar um painel devolve a aba para a lista. Links podem abrir "em split
   view" pelo menu de contexto da página.
 - **Arquivo**: ⌘W arquiva em vez de fechar (com "Desfazer"). Abas soltas sem
