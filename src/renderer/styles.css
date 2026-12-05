@@ -334,3 +334,18 @@ kbd { font: 500 11px var(--font); padding: 2px 6px; border-radius: 5px; backgrou
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* Barra da tela inicial do Space: pesquisa no lugar, sugestões logo abaixo */
+.inline-search { position: relative; width: min(560px, 90%); }
+.inline-search .big-search { width: 100%; }
+.big-search.as-input { cursor: text; }
+.big-search.as-input input { border: 0; outline: 0; background: transparent; font-size: 15px; color: var(--text); user-select: text; }
+.big-search.as-input input::placeholder { color: var(--muted); }
+.inline-search.focused .big-search { box-shadow: 0 0 0 2px var(--accent), 0 10px 30px rgba(0, 0, 0, .1); transform: none; }
+.inline-search.open .big-search { border-radius: 12px 12px 0 0; }
+.inline-results {
+  position: absolute; left: 0; right: 0; top: 100%; z-index: 5; background: #fff; border-radius: 0 0 12px 12px;
+  border-top: 1px solid var(--line); box-shadow: 0 0 0 2px var(--accent), 0 18px 40px rgba(0, 0, 0, .14);
+  clip-path: inset(0 -40px -60px -40px); animation: drop .16s var(--ease-out);
+}
+@keyframes drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

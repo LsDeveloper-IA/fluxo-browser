@@ -326,10 +326,62 @@ function EmptySpace({ sp }) {
   return html`
     <div class="empty-space">
       <div class="empty-title">${sp.name}</div>
-      <button class="big-search" onClick=${() => A.openOverlay({ type: 'search', mode: 'new' })}>
-        <${Icon} n="search" s=${17} w=${2.1} /><span class="grow">Buscar ou digitar endereço</span><kbd>${MOD}T</kbd>
-      </button>
+      <${InlineSearch} key=${sp.id} />
       <div class="muted small">Este Space usa o perfil “${A.profileOf(sp).name}”.</div>
+    </div>`;
+}
+
+// Barra da tela inicial do Space: digita-se nela mesma, e as sugestões abrem
+// logo abaixo. Sem sobreposição: ela só faz sentido quando já há um site aberto.
+function InlineSearch() {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const input = useRef(null);
+  const listRef = useRef(null);
+  const typed = q.trim();
+  const results = typed ? suggestions('new', q) : [];
+  const open = focused && results.length > 0;
+
+  // Pedidos de foco: abrir o app, trocar de Space, ⌘T, clicar na barra lateral.
+  useEffect(() => { input.current?.focus(); }, [A.rt.inlineFocus]);
+  useEffect(() => setSel(0), [q]);
+  useEffect(() => { listRef.current?.querySelector('.res.sel')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
+
+  const pick = (r) => {
+    if (!r) return;
+    setQ('');
+    r.run();
+    A.commit({ save: false });
+  };
+  const onKey = (e) => {
+    if (e.key === 'ArrowDown' || (e.key === 'n' && e.ctrlKey)) { e.preventDefault(); setSel((x) => Math.min(x + 1, results.length - 1)); }
+    else if (e.key === 'ArrowUp' || (e.key === 'p' && e.ctrlKey)) { e.preventDefault(); setSel((x) => Math.max(x - 1, 0)); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (typed) pick(results[sel]); }
+    else if (e.key === 'Escape') { e.preventDefault(); if (q) setQ(''); else e.currentTarget.blur(); }
+  };
+
+  return html`
+    <div class=${'inline-search' + (open ? ' open' : '') + (focused ? ' focused' : '')}>
+      <div class="big-search as-input" onMouseDown=${(e) => { if (e.target !== input.current) { e.preventDefault(); input.current?.focus(); } }}>
+        <${Icon} n="search" s=${17} w=${2.1} />
+        <label for="iq" class="sr">Buscar ou digitar endereço</label>
+        <input id="iq" ref=${input} class="grow" value=${q} placeholder="Buscar ou digitar endereço" autocomplete="off" spellcheck="false"
+          onInput=${(e) => setQ(e.currentTarget.value)} onKeyDown=${onKey}
+          onFocus=${() => setFocused(true)} onBlur=${() => setFocused(false)} />
+        ${!focused && html`<kbd>${MOD}T</kbd>`}
+      </div>
+      ${open && html`
+        <div class="inline-results results" ref=${listRef} role="listbox" onMouseDown=${(e) => e.preventDefault()}>
+          ${results.map((r, i) => html`
+            <button key=${i} role="option" aria-selected=${i === sel} class=${'res' + (i === sel ? ' sel' : '')}
+              onMouseMove=${() => sel !== i && setSel(i)} onClick=${() => pick(r)}>
+              <span class="res-kind">${r.kind}</span>
+              ${r.icon !== undefined && html`<${Favicon} src=${r.icon} label=${r.label.replace(/^.*?: /, '')} size=${16} />`}
+              <span class="res-label ellipsis">${r.label}${r.sub && html`<span class="res-sub"> ${r.sub}</span>`}</span>
+              ${r.key && html`<kbd>${r.key}</kbd>`}
+            </button>`)}
+        </div>`}
     </div>`;
 }
 
