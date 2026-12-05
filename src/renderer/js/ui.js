@@ -45,6 +45,9 @@ export function App({ layer }) {
   const ov = A.rt.overlay;
 
   useEffect(() => { window.fluxo?.setTheme({ bg: c.tint, fg: c.ink }); }, [c.tint]);
+  // Mac: os botões da janela só aparecem com a barra lateral à vista.
+  const lights = !D.sidebarHidden || A.rt.peek;
+  useEffect(() => { window.fluxo?.setTrafficLights?.(lights); }, [lights]);
   // Posiciona as páginas uma vez por renderização (sem laço a cada quadro).
   useLayoutEffect(() => { layer.sync(); });
 
@@ -319,21 +322,11 @@ function Content() {
   const g = A.currentSplit(sp);
   const panes = A.visiblePanes(sp);
   const n = panes.length;
-  const count = sp.pinned.length + sp.items.reduce((k, id) => k + (A.split(id) ? A.split(id).panes.filter((x) => x && !sp.pinned.includes(x)).length : 1), 0);
   const cols = n <= 1 ? '1fr' : n === 4 ? '1fr 1fr' : `repeat(${n}, minmax(0, 1fr))`;
   const rows = n === 4 ? '1fr 1fr' : '1fr';
   return html`
     <main class="content">
-      <div class="topbar drag">
-        ${D.sidebarHidden && html`<button class="pill" onClick=${A.toggleSidebar} title=${`${MOD}S`}><${Icon} n="sidebar" s=${15} />Mostrar barra</button>`}
-        <span class="space-title">${sp.name}</span>
-        <span class="muted">${count} ${count === 1 ? 'aba' : 'abas'}</span>
-        <span class="grow"></span>
-        ${(!g || g.panes.length < A.MAX_PANES) && sp.view && html`<button class="pill" onClick=${paneSearch}><${Icon} n="split" s=${15} />${g ? 'Mais um painel' : 'Split view'}<kbd>${MOD}\\</kbd></button>`}
-        ${g && html`<button class="pill accent" onClick=${() => A.dissolveSplit(g.id)}>Desfazer split</button>`}
-        <button class="pill" onClick=${() => A.openOverlay({ type: 'search', mode: 'command' })}>Comandos<kbd>${MOD}K</kbd></button>
-        <div class="winctl-space"></div>
-      </div>
+      <div class="drag-strip drag" aria-hidden="true"></div>
       ${n === 0
         ? html`<${EmptySpace} sp=${sp} />`
         : html`<div class=${'panes n' + n} style=${{ gridTemplateColumns: cols, gridTemplateRows: rows }}>
@@ -405,33 +398,14 @@ function InlineSearch() {
     </div>`;
 }
 
+// Painel sem barra própria: a página ocupa tudo. O endereço fica só na barra
+// lateral; no split, o painel em foco ganha só uma borda na cor do Space.
 function Pane({ p, g, n }) {
   const t = A.tab(p.id);
   const split = n > 1;
   const focus = () => { if (g) A.focusPane(g.id, p.i); };
-  const fav = t && A.isFavorite(t.url);
-  const sp = A.space();
-  const pinned = t && sp.pinned.includes(t.id);
   return html`
     <section class=${'pane' + (p.focused ? ' focused' : '') + (split ? ' in-split' : '')} aria-label=${t ? titleOf(t) : 'Painel vazio'} onMouseDown=${focus}>
-      ${p.focused || !split
-        ? html`<div class="pane-bar">
-            ${A.rt.loading[p.id] && html`<div class="progress"></div>`}
-            <button class="icon-btn" aria-label="Voltar" disabled=${!A.rt.nav[p.id]?.back} onClick=${() => A.fx.goBack(p.id)}><${Icon} n="back" /></button>
-            <button class="icon-btn" aria-label="Avançar" disabled=${!A.rt.nav[p.id]?.forward} onClick=${() => A.fx.goForward(p.id)}><${Icon} n="fwd" /></button>
-            <button class="icon-btn" aria-label="Recarregar" disabled=${!t} onClick=${() => A.fx.reload(p.id)}><${Icon} n="reload" s=${15} /></button>
-            <button class="pane-url" onClick=${(e) => { e.stopPropagation(); focus(); A.openOverlay({ type: 'search', mode: t ? 'location' : 'pane' }); }}>
-              ${t ? prettyUrl(t.url) : 'O que abrir neste painel?'}
-            </button>
-            ${t && html`<button class=${'icon-btn' + (pinned ? ' on' : '')} aria-label=${pinned ? 'Desafixar' : 'Fixar neste Space'} title=${`${pinned ? 'Desafixar' : 'Fixar'} (${MOD}D)`} onClick=${() => A.togglePin(t.id)}><${Icon} n="pin" s=${15} /></button>`}
-            ${t && html`<button class=${'icon-btn' + (fav ? ' on' : '')} aria-label=${fav ? 'Remover dos favoritos' : 'Favoritar'} title=${`${fav ? 'Remover dos favoritos' : 'Favoritar'} (${MOD}${SHIFT}D)`} onClick=${() => A.toggleFavorite(t.id)}><${Icon} n="star" s=${15} /></button>`}
-            ${split && html`<button class="icon-btn" aria-label="Fechar painel" title="Fechar painel (a aba volta para a lista)" onClick=${(e) => { e.stopPropagation(); A.closePane(g.id, p.i); }}><${Icon} n="x" s=${14} w=${2.2} /></button>`}
-          </div>`
-        : html`<button class="pane-bar dim" onClick=${focus}>
-            <span class="dot"></span>
-            ${t && html`<${Favicon} src=${t.favicon} label=${titleOf(t)} size=${14} />`}
-            <span class="ellipsis">${t ? titleOf(t) : 'Painel vazio'}</span>
-          </button>`}
       ${t
         ? html`<div class="slot" data-tab=${t.id}></div>`
         : html`<div class="slot empty-slot">
@@ -439,6 +413,7 @@ function Pane({ p, g, n }) {
               <${Icon} n="search" s=${16} /><span class="grow">O que abrir neste painel?</span>
             </button>
           </div>`}
+      ${split && A.rt.loading[p.id] && html`<div class="pane-progress"></div>`}
     </section>`;
 }
 

@@ -281,6 +281,10 @@ ipcMain.on('win:theme', (_e, { bg, fg }) => {
   }
 });
 
+ipcMain.on('win:lights', (_e, show) => {
+  if (isMac && win && win.setWindowButtonVisibility) win.setWindowButtonVisibility(show);
+});
+
 ipcMain.on('guest:devtools', (_e, id) => {
   const wc = webContents.fromId(id);
   if (wc) wc.openDevTools({ mode: 'detach' });
