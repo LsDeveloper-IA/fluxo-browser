@@ -45,7 +45,27 @@ export function App({ layer }) {
   const ov = A.rt.overlay;
 
   useEffect(() => { window.fluxo?.setTheme({ bg: c.tint, fg: c.ink }); }, [c.tint]);
-  useLayoutEffect(() => { layer.follow(); });
+  // Posiciona as páginas uma vez por renderização (sem laço a cada quadro).
+  useLayoutEffect(() => { layer.sync(); });
+
+  // Esconder/fixar a barra: o layout muda de uma vez (as páginas são
+  // redimensionadas uma só vez) e o deslocamento é animado só com transform.
+  const prevHidden = useRef(D.sidebarHidden);
+  useLayoutEffect(() => {
+    if (prevHidden.current === D.sidebarHidden) return;
+    prevHidden.current = D.sidebarHidden;
+    const content = document.querySelector('.content');
+    const pages = document.getElementById('pages');
+    const side = document.querySelector('.sidebar');
+    const dx = (side?.offsetWidth || 272) + 8;
+    const from = D.sidebarHidden ? dx : -dx;
+    for (const el of [content, pages]) {
+      if (!el) continue;
+      el.getAnimations().forEach((a) => a.cancel());
+      el.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }],
+        { duration: 420, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    }
+  }, [D.sidebarHidden]);
 
   const cls = ['app', isMac ? 'mac' : 'win', D.sidebarHidden ? 'sidebar-hidden' : '', A.rt.peek ? 'peek' : '', A.rt.fullscreen ? 'fullscreen' : ''].join(' ');
   return html`
