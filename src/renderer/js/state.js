@@ -96,6 +96,7 @@ export const rt = {
   toast: null,
   fullscreen: false,
   peek: false,
+  inlineFocus: 0, // muda para pedir foco na barra da tela inicial do Space
 };
 
 const listeners = new Set();
@@ -258,6 +259,7 @@ export function archiveTab(tid, { toast = true } = {}) {
   if (S.data.archive.length > ARCHIVE_LIMIT) S.data.archive.length = ARCHIVE_LIMIT;
   delete S.data.tabs[tid];
   fx.destroy(tid);
+  if (sp.id === S.data.current && !sp.view) rt.inlineFocus++;
   if (toast) showToast(`“${entry.title}” foi para o arquivo`, { label: 'Desfazer', run: () => restoreArchived(entry.id) });
   commit();
 }
@@ -536,7 +538,8 @@ export function goSpace(id) {
   dropEmptyPaneSilently();
   setCurrentSpace(id);
   const sp = space();
-  rt.overlay = spaceIsEmpty(sp) ? { type: 'search', mode: 'new' } : null;
+  rt.overlay = null;
+  if (!sp.view) rt.inlineFocus++;
   commit();
   const tid = focusedTabId(sp);
   if (tid) { touch(tid); fx.focus(tid); }
@@ -569,7 +572,8 @@ export function createSpace({ name, color, profile }) {
   const sp = { id: uid('sp'), name: nm, color: color || COLORS[S.data.spaces.length % COLORS.length].id, profileId: pid, pinned: [], items: [], view: null };
   S.data.spaces.push(sp);
   setCurrentSpace(sp.id);
-  rt.overlay = { type: 'search', mode: 'new' };
+  rt.overlay = null;
+  rt.inlineFocus++;
   commit();
   return sp;
 }
@@ -637,7 +641,15 @@ export function autoArchive() {
 export function markActive(tid) { touch(tid); }
 
 // ---------- Overlays e avisos ----------
-export function openOverlay(o) { rt.overlay = o; commit({ save: false }); }
+// Sem aba à vista, a pesquisa acontece na própria barra central da tela do
+// Space (no lugar), não numa sobreposição.
+export function openOverlay(o) {
+  if (o?.type === 'search' && (o.mode === 'new' || o.mode === 'location') && !space().view) {
+    rt.overlay = null;
+    rt.inlineFocus++;
+  } else rt.overlay = o;
+  commit({ save: false });
+}
 export function closeOverlay() {
   const o = rt.overlay;
   rt.overlay = null;

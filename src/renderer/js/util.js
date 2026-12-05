@@ -59,8 +59,10 @@ export function timeAgo(ts) {
 }
 
 // Busca simples e tolerante: todas as palavras precisam aparecer.
+// Ignora acentos e maiúsculas: "pag" acha "Página".
+const fold = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export function matches(query, ...fields) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = fields.filter(Boolean).join(' ').toLowerCase();
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const hay = fold(fields.filter(Boolean).join(' '));
   return words.every((w) => hay.includes(w));
 }

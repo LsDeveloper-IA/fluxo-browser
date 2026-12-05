@@ -139,7 +139,7 @@ new ResizeObserver(() => layer.sync()).observe(document.body);
 setInterval(() => { A.autoArchive(); }, 5 * 60 * 1000);
 
 await A.load();
-if (A.spaceIsEmpty(A.space())) A.rt.overlay = { type: 'search', mode: 'new' };
+if (!A.space().view) A.rt.inlineFocus++;
 render(html`<${App} layer=${layer} />`, document.getElementById('root'));
 const firstTab = A.focusedTabId();
 if (firstTab) A.fx.focus(firstTab);
