@@ -130,6 +130,12 @@ window.fluxo.onOpenUrl(({ url, wcId, background }) => {
   const t = A.tab(from);
   A.openTab(url, { spaceId: t?.spaceId || A.d().current, after: from, background: background || (t && t.spaceId !== A.d().current) });
 });
+// Link aberto em outro app (Fluxo como navegador padrão): nova aba no Space atual.
+window.fluxo.onExternalUrl((url) => {
+  if (A.rt.overlay) A.closeOverlay();
+  const t = A.openTab(url, { spaceId: A.d().current });
+  if (t) A.fx.focus(t.id);
+});
 window.fluxo.onFullscreen((on) => { A.rt.fullscreen = on; A.commit({ save: false }); });
 
 // Reposiciona as páginas quando a janela muda de tamanho.
@@ -143,3 +149,4 @@ if (!A.space().view) A.rt.inlineFocus++;
 render(html`<${App} layer=${layer} />`, document.getElementById('root'));
 const firstTab = A.focusedTabId();
 if (firstTab) A.fx.focus(firstTab);
+window.fluxo.uiReady();
