@@ -149,6 +149,16 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// Posição fixa dos botões de semáforo do Mac, alinhados com os botões de
+// navegação da barra lateral. O macOS volta os botões para o canto quando eles
+// são mostrados de novo ou a janela muda de estado, então reaplicamos sempre.
+const LIGHTS = { x: 18, y: 20 };
+let lightsShown = true;
+function placeLights() {
+  if (!isMac || !win || win.isDestroyed() || !win.setWindowButtonPosition) return;
+  try { win.setWindowButtonPosition(LIGHTS); } catch { /* versão sem suporte */ }
+}
+
 function createWindow() {
   nativeTheme.themeSource = 'light';
   win = new BrowserWindow({
@@ -159,7 +169,7 @@ function createWindow() {
     show: false,
     title: 'Fluxo',
     backgroundColor: '#E6E8F8',
-    ...(isMac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 20 } } : {}),
+    ...(isMac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: LIGHTS } : {}),
     ...(!isMac ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#E6E8F8', symbolColor: '#232A66', height: 44 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
@@ -172,6 +182,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => { win = null; });
+  for (const ev of ['show', 'focus', 'blur', 'resize', 'leave-full-screen']) win.on(ev, placeLights);
   win.on('enter-full-screen', () => win.webContents.send('fullscreen', true));
   win.on('leave-full-screen', () => win.webContents.send('fullscreen', false));
 
@@ -276,13 +287,19 @@ ipcMain.handle('menu:popup', (_e, items) => new Promise((resolve) => {
 ipcMain.on('win:theme', (_e, { bg, fg }) => {
   if (!win) return;
   win.setBackgroundColor(bg);
+  placeLights();
   if (!isMac && win.setTitleBarOverlay) {
     try { win.setTitleBarOverlay({ color: bg, symbolColor: fg }); } catch { /* sem overlay */ }
   }
 });
 
 ipcMain.on('win:lights', (_e, show) => {
-  if (isMac && win && win.setWindowButtonVisibility) win.setWindowButtonVisibility(show);
+  if (!isMac || !win || !win.setWindowButtonVisibility) return;
+  if (show === lightsShown) { placeLights(); return; }
+  lightsShown = show;
+  win.setWindowButtonVisibility(show);
+  // Mostrar de novo devolve os botões ao canto padrão: reposiciona na hora.
+  placeLights();
 });
 
 ipcMain.on('guest:devtools', (_e, id) => {
