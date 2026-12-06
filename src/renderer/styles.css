@@ -282,6 +282,8 @@ kbd { font: 500 11px var(--font); padding: 2px 6px; border-radius: 5px; backgrou
 .res-kind { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); width: 68px; flex-shrink: 0; }
 .res-label { flex: 1; min-width: 0; }
 .res-sub { color: var(--muted); font-size: 12px; }
+.ext-warn { color: #b4541a; white-space: normal; line-height: 1.35; }
+.theme-vidro .ext-warn { color: #ffb37a; }
 .palette-foot { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .dlg-title { font: 650 16px var(--font-display); color: var(--text); }
 .dlg-title.big { font-size: 20px; }
