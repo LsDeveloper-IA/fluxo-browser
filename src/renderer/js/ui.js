@@ -25,6 +25,11 @@ const PATHS = {
   shield: '<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5"/><path d="M12 8v4.5l3 2"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  pause: '<path d="M9 6v12M15 6v12"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+  trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
 };
 const Icon = ({ n, s = 16, w = 1.9 }) => html`<svg aria-hidden="true" width=${s} height=${s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${w} stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML=${{ __html: PATHS[n] }}></svg>`;
 
@@ -85,7 +90,7 @@ export function App({ layer }) {
       ${ov?.type === 'history' && html`<${HistoryOverlay} key=${'h' + (ov.query || '')} ov=${ov} />`}
       ${ov?.type === 'downloads' && html`<${DownloadsPanel} />`}
       ${ov?.type === 'space' && html`<${SpaceOverlay} key=${ov.mode + (ov.id || '')} ov=${ov} />`}
-      ${ov?.type === 'find' && html`<${FindBar} layer=${layer} />`}
+      ${ov?.type === 'find' && html`<${FindBar} key=${'f' + A.focusedTabId()} layer=${layer} ov=${ov} />`}
       ${ov?.type === 'extensions' && html`<${ExtensionsOverlay} />`}
       ${ov?.type === 'import' && html`<${ImportOverlay} />`}
       ${A.rt.toast && html`<${Toast} key=${A.rt.toast.id} t=${A.rt.toast} />`}
