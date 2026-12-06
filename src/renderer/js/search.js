@@ -34,6 +34,7 @@ export function commands() {
     { label: 'Extensões deste perfil…', run: () => A.openOverlay({ type: 'extensions' }) },
     { label: 'Adicionar extensão da Chrome Web Store', run: () => openWebStore() },
     { label: 'Importar do Dia, Arc ou Chrome…', run: () => A.openOverlay({ type: 'import' }) },
+    { label: 'Ver boas-vindas de novo', run: () => A.openOverlay({ type: 'welcome' }) },
     { label: A.profileOf(sp).adblock ? 'Desligar bloqueador de anúncios neste perfil' : 'Ligar bloqueador de anúncios neste perfil', run: () => A.setAdblock(sp.profileId, !A.profileOf(sp).adblock) },
     { label: 'Novo Space', run: () => A.openOverlay({ type: 'space', mode: 'new' }) },
     { label: 'Tornar o Fluxo o navegador padrão', run: () => window.fluxo.makeDefaultBrowser() },
