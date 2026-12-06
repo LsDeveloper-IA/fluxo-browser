@@ -51,7 +51,7 @@ if (!gotLock) {
   app.on('second-instance', (_e, argv) => {
     const links = argv.map(linkFromArg).filter(Boolean);
     if (links.length) links.forEach(handleExternalLink);
-    else if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+    else revealWindow();
   });
 }
 app.on('open-url', (event, url) => { event.preventDefault(); handleExternalLink(url); });
@@ -313,11 +313,19 @@ function placeLights() {
 // Tamanho e posição da janela voltam como estavam. Se o monitor onde ela
 // estava sumiu, abre no tamanho salvo, centralizada no monitor principal.
 function savedBounds() {
-  const b = winStore.load();
+  try { return checkBounds(winStore.load()); } catch (err) {
+    console.error('[fluxo] posição da janela inválida:', err);
+    return { width: 1440, height: 900 };
+  }
+}
+function checkBounds(b) {
   if (!b || !(b.width > 300) || !(b.height > 300)) return { width: 1440, height: 900 };
   const fits = typeof b.x === 'number' && screen.getAllDisplays().some(({ workArea: a }) => (
     b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 20 && b.y < a.y + a.height - 80));
-  return fits ? b : { width: b.width, height: b.height, maximized: b.maximized, fullscreen: b.fullscreen };
+  if (fits) return b;
+  // O monitor onde ela estava sumiu: tamanho salvo, cabendo no monitor principal.
+  const a = screen.getPrimaryDisplay().workArea;
+  return { width: Math.min(b.width, a.width), height: Math.min(b.height, a.height), maximized: b.maximized };
 }
 
 function trackBounds(initial) {
@@ -377,10 +385,25 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.once('ready-to-show', () => {
-    if (bounds.maximized) win.maximize();
-    win.show();
-    if (bounds.fullscreen) win.setFullScreen(true);
+  // A janela aparece quando a interface pinta o primeiro quadro. Se isso não
+  // acontecer (interface travada, erro), aparece assim mesmo em 2,5 s: o app
+  // nunca fica aberto sem janela. Tela cheia não é restaurada de propósito:
+  // no Mac ela abre noutra mesa e parecia que nada tinha aberto.
+  const w = win;
+  let shown = false;
+  const firstShow = () => {
+    if (shown || w.isDestroyed()) return;
+    shown = true;
+    if (bounds.maximized) w.maximize();
+    w.show();
+    w.focus();
+  };
+  w.once('ready-to-show', firstShow);
+  setTimeout(firstShow, 2500);
+  // Se a interface quebrar, recarrega em vez de deixar a janela vazia.
+  w.webContents.on('render-process-gone', (_e, d) => {
+    console.error('[fluxo] interface caiu:', d.reason);
+    if (d.reason !== 'clean-exit' && !w.isDestroyed()) setTimeout(() => !w.isDestroyed() && w.reload(), 300);
   });
   trackBounds(bounds);
   win.on('closed', () => { win = null; });
@@ -698,13 +721,26 @@ ipcMain.on('ui:ready', () => {
 ipcMain.handle('browser:is-default', () => isDefaultBrowser());
 ipcMain.on('browser:make-default', () => makeDefaultBrowser());
 
+// Traz a janela para a frente; se não existir (fechada com ⌘W no Mac, por
+// exemplo), cria uma nova.
+function revealWindow() {
+  if (!app.isReady()) return;
+  if (!win || win.isDestroyed()) {
+    try { createWindow(); } catch (err) { console.error('[fluxo] falha ao criar a janela:', err); }
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 // ---------- Ciclo de vida ----------
 app.whenReady().then(() => {
   if (!gotLock) return;
   extensions.setup({ getWindow: () => win, send: (ch, arg) => { if (win && !win.isDestroyed()) win.webContents.send(ch, arg); } });
   buildMenu();
   createWindow();
-  app.on('activate', () => { if (!win) createWindow(); });
+  app.on('activate', () => revealWindow());
 });
 
 // Ao sair, lê a rolagem de cada aba antes de fechar (no máximo 0,7 s).
