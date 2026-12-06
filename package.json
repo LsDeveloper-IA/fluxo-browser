@@ -6,6 +6,7 @@
   "description": "Fluxo: navegador focado em fluidez, com barra lateral, Spaces isolados e split view.",
   "main": "src/main/main.js",
   "scripts": {
+    "postinstall": "patch-package",
     "start": "electron .",
     "check": "node --check src/main/main.js && node --check src/main/store.js && node --check src/main/extensions.js && node --check src/main/adblock.js && node --check src/main/importer.js && node --check src/main/updater.js && node --check src/preload.js",
     "dist:mac": "electron-builder --mac",
@@ -15,11 +16,12 @@
   "license": "UNLICENSED",
   "devDependencies": {
     "electron": "^45.6.1",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "patch-package": "^8.0.1"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
-    "electron-chrome-extensions": "^4.10.0",
+    "electron-chrome-extensions": "4.10.0",
     "electron-chrome-web-store": "^0.13.0",
     "htm": "^3.1.1"
   },

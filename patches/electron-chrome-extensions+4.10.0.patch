@@ -1,0 +1,224 @@
+diff --git a/node_modules/electron-chrome-extensions/dist/cjs/index.js b/node_modules/electron-chrome-extensions/dist/cjs/index.js
+index a91ca8f..c988e67 100644
+--- a/node_modules/electron-chrome-extensions/dist/cjs/index.js
++++ b/node_modules/electron-chrome-extensions/dist/cjs/index.js
+@@ -1849,14 +1849,29 @@ var NativeMessagingHost = class {
+     this.receiveExtensionMessage = (_event, message) => {
+       this.send(message);
+     };
++    this.inbox = Buffer.alloc(0);
+     this.receive = (data) => {
+-      const length = data.readUInt32LE(0);
+-      const message = JSON.parse(data.subarray(4, 4 + length).toString());
+-      d7("receive: %s", message);
+-      if (this.keepAlive && this.sender) {
+-        this.sender.send(`crx-native-msg-${this.connectionId}`, message);
+-      } else {
+-        this.resolveResponse?.(message);
++      this.inbox = Buffer.concat([this.inbox, data]);
++      while (this.inbox.length >= 4) {
++        const length = this.inbox.readUInt32LE(0);
++        if (this.inbox.length < 4 + length) return;
++        const raw = this.inbox.subarray(4, 4 + length).toString();
++        this.inbox = this.inbox.subarray(4 + length);
++        let message;
++        try {
++          message = JSON.parse(raw);
++        } catch (err) {
++          d7("receive: invalid message %s", err);
++          continue;
++        }
++        d7("receive: %s", message);
++        if (this.keepAlive && this.sender) {
++          if (!this.sender.isDestroyed?.()) this.sender.send(`crx-native-msg-${this.connectionId}`, message);
++        } else if (this.resolveResponse) {
++          const resolve = this.resolveResponse;
++          this.resolveResponse = void 0;
++          resolve(message);
++        }
+       }
+     };
+     this.keepAlive = keepAlive;
+@@ -1869,13 +1884,23 @@ var NativeMessagingHost = class {
+   }
+   destroy() {
+     this.connected = false;
++    this.pending = [];
++    if (this.resolveResponse) {
++      const resolve = this.resolveResponse;
++      this.resolveResponse = void 0;
++      resolve(void 0);
++    }
+     if (this.process) {
+       this.process.kill();
+       this.process = void 0;
+     }
+     if (this.keepAlive && this.sender) {
+-      this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
+-      this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      try {
++        this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
++        this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      } catch (err) {
++        d7("destroy: sender gone %s", err);
++      }
+     }
+     this.sender = void 0;
+   }
+@@ -1907,6 +1932,10 @@ var NativeMessagingHost = class {
+     this.process = (0, import_node_child_process.spawn)(config.path, [extensionUrl], {
+       shell: false
+     });
++    this.process.stdin.on("error", (err) => {
++      d7("stdin error: %s", err);
++      this.destroy();
++    });
+     this.process.stdout.on("data", this.receive);
+     this.process.stderr.on("data", (data) => {
+       d7("stderr: %s", data.toString());
+@@ -1934,16 +1963,29 @@ var NativeMessagingHost = class {
+       d7("send: pending");
+       return;
+     }
++    const stdin = this.process?.stdin;
++    if (!stdin || stdin.destroyed || !stdin.writable) {
++      d7("send: host is gone");
++      this.destroy();
++      return;
++    }
+     const message = JSON.stringify(json);
+-    const buffer = Buffer.alloc(4 + message.length);
+-    buffer.writeUInt32LE(message.length, 0);
++    const length = Buffer.byteLength(message);
++    const buffer = Buffer.alloc(4 + length);
++    buffer.writeUInt32LE(length, 0);
+     buffer.write(message, 4);
+-    this.process.stdin.write(buffer);
++    try {
++      stdin.write(buffer);
++    } catch (err) {
++      d7("send: write failed %s", err);
++      this.destroy();
++    }
+   }
+   sendAndReceive(message) {
+-    this.send(message);
++    if (!this.process) return Promise.resolve(void 0);
+     return new Promise((resolve) => {
+       this.resolveResponse = resolve;
++      this.send(message);
+     });
+   }
+ };
+diff --git a/node_modules/electron-chrome-extensions/dist/esm/index.mjs b/node_modules/electron-chrome-extensions/dist/esm/index.mjs
+index 4392922..1c7654c 100644
+--- a/node_modules/electron-chrome-extensions/dist/esm/index.mjs
++++ b/node_modules/electron-chrome-extensions/dist/esm/index.mjs
+@@ -1812,14 +1812,29 @@ var NativeMessagingHost = class {
+     this.receiveExtensionMessage = (_event, message) => {
+       this.send(message);
+     };
++    this.inbox = Buffer.alloc(0);
+     this.receive = (data) => {
+-      const length = data.readUInt32LE(0);
+-      const message = JSON.parse(data.subarray(4, 4 + length).toString());
+-      d7("receive: %s", message);
+-      if (this.keepAlive && this.sender) {
+-        this.sender.send(`crx-native-msg-${this.connectionId}`, message);
+-      } else {
+-        this.resolveResponse?.(message);
++      this.inbox = Buffer.concat([this.inbox, data]);
++      while (this.inbox.length >= 4) {
++        const length = this.inbox.readUInt32LE(0);
++        if (this.inbox.length < 4 + length) return;
++        const raw = this.inbox.subarray(4, 4 + length).toString();
++        this.inbox = this.inbox.subarray(4 + length);
++        let message;
++        try {
++          message = JSON.parse(raw);
++        } catch (err) {
++          d7("receive: invalid message %s", err);
++          continue;
++        }
++        d7("receive: %s", message);
++        if (this.keepAlive && this.sender) {
++          if (!this.sender.isDestroyed?.()) this.sender.send(`crx-native-msg-${this.connectionId}`, message);
++        } else if (this.resolveResponse) {
++          const resolve = this.resolveResponse;
++          this.resolveResponse = void 0;
++          resolve(message);
++        }
+       }
+     };
+     this.keepAlive = keepAlive;
+@@ -1832,13 +1847,23 @@ var NativeMessagingHost = class {
+   }
+   destroy() {
+     this.connected = false;
++    this.pending = [];
++    if (this.resolveResponse) {
++      const resolve = this.resolveResponse;
++      this.resolveResponse = void 0;
++      resolve(void 0);
++    }
+     if (this.process) {
+       this.process.kill();
+       this.process = void 0;
+     }
+     if (this.keepAlive && this.sender) {
+-      this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
+-      this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      try {
++        this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
++        this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      } catch (err) {
++        d7("destroy: sender gone %s", err);
++      }
+     }
+     this.sender = void 0;
+   }
+@@ -1870,6 +1895,10 @@ var NativeMessagingHost = class {
+     this.process = spawn2(config.path, [extensionUrl], {
+       shell: false
+     });
++    this.process.stdin.on("error", (err) => {
++      d7("stdin error: %s", err);
++      this.destroy();
++    });
+     this.process.stdout.on("data", this.receive);
+     this.process.stderr.on("data", (data) => {
+       d7("stderr: %s", data.toString());
+@@ -1897,16 +1926,29 @@ var NativeMessagingHost = class {
+       d7("send: pending");
+       return;
+     }
++    const stdin = this.process?.stdin;
++    if (!stdin || stdin.destroyed || !stdin.writable) {
++      d7("send: host is gone");
++      this.destroy();
++      return;
++    }
+     const message = JSON.stringify(json);
+-    const buffer = Buffer.alloc(4 + message.length);
+-    buffer.writeUInt32LE(message.length, 0);
++    const length = Buffer.byteLength(message);
++    const buffer = Buffer.alloc(4 + length);
++    buffer.writeUInt32LE(length, 0);
+     buffer.write(message, 4);
+-    this.process.stdin.write(buffer);
++    try {
++      stdin.write(buffer);
++    } catch (err) {
++      d7("send: write failed %s", err);
++      this.destroy();
++    }
+   }
+   sendAndReceive(message) {
+-    this.send(message);
++    if (!this.process) return Promise.resolve(void 0);
+     return new Promise((resolve) => {
+       this.resolveResponse = resolve;
++      this.send(message);
+     });
+   }
+ };
