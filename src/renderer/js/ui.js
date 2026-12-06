@@ -153,6 +153,8 @@ function Sidebar() {
         <span class="tag">${sharers.length ? 'compartilhado' : 'isolado'}</span>
       </button>
 
+      <${UpdateChip} />
+
       <div class="side-foot">
         <button class="foot-ico" aria-label=${`Arquivo${D.archive.length ? ` (${D.archive.length})` : ''}`} title="Arquivo" onClick=${() => A.openOverlay({ type: 'archive' })}>
           <${Icon} n="archive" s=${15} />${D.archive.length > 0 && html`<span class="badge"></span>`}
@@ -162,6 +164,18 @@ function Sidebar() {
         <button class="foot-ico" aria-label="Novo Space" title="Novo Space" onClick=${() => A.openOverlay({ type: 'space', mode: 'new' })}><${Icon} n="plus" s=${15} w=${2.1} /></button>
       </div>
     </aside>`;
+}
+
+// Versão nova já baixada: um chip discreto acima do rodapé.
+function UpdateChip() {
+  const u = A.rt.update;
+  if (!u || u.status !== 'ready') return null;
+  return html`
+    <button class="update-chip" title=${`Fecha e abre o Fluxo ${u.version}. Suas abas e Spaces continuam onde estão.`} onClick=${() => window.fluxo.restartToUpdate()}>
+      <span class="update-dot"></span>
+      <span class="grow ellipsis">Versão ${u.version} pronta</span>
+      <span class="update-go">Reiniciar</span>
+    </button>`;
 }
 
 function Favorites({ prof }) {

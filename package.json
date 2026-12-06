@@ -7,7 +7,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main/main.js && node --check src/main/store.js && node --check src/main/extensions.js && node --check src/main/adblock.js && node --check src/main/importer.js && node --check src/preload.js",
+    "check": "node --check src/main/main.js && node --check src/main/store.js && node --check src/main/extensions.js && node --check src/main/adblock.js && node --check src/main/importer.js && node --check src/main/updater.js && node --check src/preload.js",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
     "dist": "electron-builder --mac --win"
@@ -54,6 +54,12 @@
           "arch": [
             "universal"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
         }
       ],
       "icon": "build/icon.png",
@@ -74,7 +80,8 @@
         "NSCameraUsageDescription": "Sites abertos no Fluxo podem pedir para usar a câmera.",
         "NSMicrophoneUsageDescription": "Sites abertos no Fluxo podem pedir para usar o microfone.",
         "NSLocationUsageDescription": "Sites abertos no Fluxo podem pedir sua localização."
-      }
+      },
+      "artifactName": "Fluxo-${version}-mac.${ext}"
     },
     "dmg": {
       "title": "Fluxo ${version}",

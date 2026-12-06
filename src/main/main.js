@@ -10,6 +10,7 @@ const { Store } = require('./store');
 const extensions = require('./extensions');
 const adblock = require('./adblock');
 const importer = require('./importer');
+const updater = require('./updater');
 
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
@@ -241,6 +242,7 @@ function buildMenu() {
       submenu: [
         { role: 'about', label: 'Sobre o Fluxo' },
         { type: 'separator' },
+        { label: 'Procurar atualizações…', click: () => { sendCmd('check-updates'); } },
         { label: 'Tornar o Fluxo o navegador padrão', click: () => makeDefaultBrowser() },
         { type: 'separator' },
         { role: 'hide', label: 'Ocultar Fluxo' },
@@ -719,6 +721,10 @@ ipcMain.on('ui:ready', () => {
   for (const url of links) win.webContents.send('external-url', url);
 });
 ipcMain.handle('browser:is-default', () => isDefaultBrowser());
+ipcMain.handle('update:check', () => updater.check({ manual: true }));
+ipcMain.handle('update:state', () => updater.getState());
+ipcMain.on('update:restart', () => updater.restartToUpdate());
+ipcMain.on('update:releases', () => updater.openReleases());
 ipcMain.on('browser:make-default', () => makeDefaultBrowser());
 
 // Traz a janela para a frente; se não existir (fechada com ⌘W no Mac, por
@@ -740,6 +746,7 @@ app.whenReady().then(() => {
   extensions.setup({ getWindow: () => win, send: (ch, arg) => { if (win && !win.isDestroyed()) win.webContents.send(ch, arg); } });
   buildMenu();
   createWindow();
+  updater.setup({ send: (ch, arg) => { if (win && !win.isDestroyed()) win.webContents.send(ch, arg); } });
   app.on('activate', () => revealWindow());
 });
 
@@ -756,6 +763,8 @@ app.on('before-quit', (e) => {
     app.quit();
   });
 });
+// Versão nova já baixada: instala ao sair (abre atualizado da próxima vez).
+app.on('will-quit', () => { updater.installOnQuit(); });
 app.on('window-all-closed', () => {
   store.flush();
   if (!isMac) app.quit();

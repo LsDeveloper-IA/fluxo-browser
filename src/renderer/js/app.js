@@ -94,6 +94,7 @@ function zoom(dir) {
 window.__fluxoZoom = zoom;
 
 const COMMANDS = {
+  'check-updates': () => checkUpdates(),
   'new-tab': () => A.openOverlay({ type: 'search', mode: 'new' }),
   'open-location': () => A.openOverlay({ type: 'search', mode: A.focusedTabId() ? 'location' : 'new' }),
   'command-bar': () => A.openOverlay({ type: 'search', mode: 'command' }),
@@ -150,6 +151,7 @@ function findStep(forward) {
 
 for (let i = 1; i <= 9; i++) COMMANDS['space-' + i] = () => A.goSpaceIndex(i - 1);
 
+window.__fluxoCmd = (id, arg) => COMMANDS[id]?.(arg || {});
 window.fluxo.onCommand((id, arg) => {
   const fn = COMMANDS[id];
   if (fn) fn(arg || {});
@@ -166,6 +168,29 @@ window.fluxo.onExternalUrl((url) => {
   const t = A.openTab(url, { spaceId: A.d().current });
   if (t) A.fx.focus(t.id);
 });
+// Atualização automática: o chip na barra lateral aparece quando a versão nova
+// já está baixada. Pela busca manual, mostra o resultado num aviso.
+function checkUpdates() {
+  A.showToast('Procurando atualizações…');
+  A.commit({ save: false });
+  window.fluxo.checkUpdates();
+}
+window.fluxo.onUpdateState((st) => {
+  A.rt.update = st;
+  if (st.manual) {
+    if (st.status === 'idle' && st.upToDate) A.showToast(`O Fluxo está atualizado (versão ${st.version})`);
+    else if (st.status === 'downloading' && st.progress === 0) A.showToast(`Baixando a versão ${st.version}…`);
+    else if (st.status === 'ready') A.showToast(`Versão ${st.version} pronta`, { label: 'Reiniciar', run: () => window.fluxo.restartToUpdate() });
+    else if (st.status === 'error') A.showToast(`Não deu para atualizar: ${st.message}`, { label: 'Ver versões', run: () => window.fluxo.openReleases() });
+    else if (st.status === 'unsupported') {
+      A.showToast(st.reason === 'dev'
+        ? 'Atualização automática só funciona no app instalado'
+        : 'Mova o Fluxo para a pasta Aplicativos para ele se atualizar sozinho', { label: 'Ver versões', run: () => window.fluxo.openReleases() });
+    }
+  }
+  A.commit({ save: false });
+});
+window.fluxo.updateState().then((st) => { if (st && st.status === 'ready') { A.rt.update = st; A.commit({ save: false }); } });
 window.fluxo.onFullscreen((on) => { A.rt.fullscreen = on; A.commit({ save: false }); });
 window.fluxo.onDownload((info) => A.upsertDownload(info));
 

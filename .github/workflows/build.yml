@@ -1,5 +1,8 @@
 # Gera os instaladores do Fluxo (.dmg no Mac, .exe no Windows) e deixa os
 # arquivos para baixar na aba "Actions" do GitHub (seção "Artifacts").
+# Cada build ganha a versão <major>.<minor>.<número da execução>. No main, os
+# arquivos também viram uma Release no GitHub, de onde o Fluxo instalado se
+# atualiza sozinho (precisa do .zip do Mac).
 name: Instaladores
 
 on:
@@ -28,6 +31,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Versão do build
+        shell: bash
+        run: |
+          base=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          npm pkg set version="$base.${{ github.run_number }}"
+          echo "Versão: $base.${{ github.run_number }}"
       - run: npm run check
       - run: npm run ${{ matrix.script }} -- --publish never
         env:
@@ -53,6 +62,32 @@ jobs:
           name: ${{ matrix.name }}
           path: |
             dist/*.dmg
+            dist/*-mac.zip
             dist/*.exe
           if-no-files-found: error
           retention-days: 30
+
+  # Publica a versão como Release (só no main). O Fluxo instalado procura a
+  # última Release e se atualiza sozinho.
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Criar Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          ls -la out
+          base=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          v="$base.${{ github.run_number }}"
+          git log -1 --pretty=%B > notes.txt
+          gh release create "v$v" out/* --title "Fluxo $v" --notes-file notes.txt --target "${{ github.sha }}" --latest
