@@ -7,7 +7,10 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main/main.js && node --check src/main/store.js && node --check src/main/extensions.js && node --check src/main/adblock.js && node --check src/main/importer.js && node --check src/preload.js"
+    "check": "node --check src/main/main.js && node --check src/main/store.js && node --check src/main/extensions.js && node --check src/main/adblock.js && node --check src/main/importer.js && node --check src/preload.js",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist": "electron-builder --mac --win"
   },
   "license": "UNLICENSED",
   "devDependencies": {
@@ -31,7 +34,6 @@
     },
     "files": [
       "src/**/*",
-      "node_modules/htm/**/*",
       "package.json"
     ],
     "protocols": [
