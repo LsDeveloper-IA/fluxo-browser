@@ -25,6 +25,7 @@ export function commands() {
     { label: 'Buscar na página', key: MOD + 'F', hide: !t, run: () => A.openOverlay({ type: 'find' }) },
     { label: A.d().sidebarHidden ? 'Mostrar barra lateral' : 'Esconder barra lateral', key: MOD + 'S', run: () => A.toggleSidebar() },
     ...A.d().spaces.map((x, i) => ({ label: 'Ir para o Space ' + x.name, key: i < 9 ? MOD + (i + 1) : '', hide: x.id === sp.id, kind: 'Space', run: () => A.goSpace(x.id) })),
+    ...A.THEMES.map((th) => ({ label: 'Tema: ' + th.name, kind: 'Tema', hide: A.theme() === th.id, run: () => A.setTheme(th.id) })),
     { label: 'Novo Space', run: () => A.openOverlay({ type: 'space', mode: 'new' }) },
     { label: `Editar Space “${sp.name}”`, run: () => A.openOverlay({ type: 'space', mode: 'edit', id: sp.id }) },
     { label: 'Ferramentas do desenvolvedor da página', key: MOD + ALT + 'I', hide: !t, run: () => window.__fluxoDevtools?.(tid) },

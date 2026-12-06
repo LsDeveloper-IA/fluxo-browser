@@ -19,7 +19,8 @@ Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
 ## O que já funciona
 
 - **Barra lateral**: endereço da aba em foco, favoritos do perfil, abas fixadas
-  do Space, lista "Hoje", arquivo, comandos, perfil e troca de Spaces.
+  do Space, lista "Hoje" e, no rodapé, arquivo, Spaces como pontinhos (o ativo
+  vira um traço na cor do Space) e "+" para criar um Space.
   Arraste abas entre Fixadas e Hoje para fixar ou reordenar. Clique com o botão
   direito numa aba para fixar, favoritar, abrir ao lado, duplicar ou mandar
   para outro Space.
@@ -44,6 +45,9 @@ Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
   fixado.
 - **Favoritos** pertencem ao perfil (aparecem em todos os Spaces daquele
   perfil); **fixadas** pertencem a cada Space.
+- **Temas**: "Claro" (padrão) e "Vidro escuro" (cartões translúcidos com
+  desfoque, tons de cinza e só a cor do Space como acento). Troque pelo ⌘K
+  digitando "tema". Só muda a interface do Fluxo; a página do site fica igual.
 - **⌘S** esconde a barra lateral; encoste o mouse na borda esquerda para ela
   aparecer flutuando.
 - Buscar na página, zoom, voltar/avançar, menu de contexto nas páginas,

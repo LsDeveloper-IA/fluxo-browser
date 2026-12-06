@@ -41,10 +41,10 @@ export function App({ layer }) {
   useStore();
   const D = A.d();
   const sp = A.space();
-  const c = A.colorOf(sp);
+  const c = A.themed(A.colorOf(sp));
   const ov = A.rt.overlay;
 
-  useEffect(() => { window.fluxo?.setTheme({ bg: c.tint, fg: c.ink }); }, [c.tint]);
+  useEffect(() => { window.fluxo?.setTheme({ bg: c.tint, fg: c.ink }); }, [c.tint, c.ink]);
   // Mac: os botões da janela só aparecem com a barra lateral à vista.
   const lights = !D.sidebarHidden || A.rt.peek;
   useEffect(() => { window.fluxo?.setTrafficLights?.(lights); }, [lights]);
@@ -70,7 +70,7 @@ export function App({ layer }) {
     }
   }, [D.sidebarHidden]);
 
-  const cls = ['app', isMac ? 'mac' : 'win', D.sidebarHidden ? 'sidebar-hidden' : '', A.rt.peek ? 'peek' : '', A.rt.fullscreen ? 'fullscreen' : ''].join(' ');
+  const cls = ['app', 'theme-' + A.theme(), isMac ? 'mac' : 'win', D.sidebarHidden ? 'sidebar-hidden' : '', A.rt.peek ? 'peek' : '', A.rt.fullscreen ? 'fullscreen' : ''].join(' ');
   return html`
     <div class=${cls} style=${{ '--accent': c.accent, '--tint': c.tint, '--ink': c.ink }}>
       <${Sidebar} />
@@ -128,18 +128,19 @@ function Sidebar() {
         </div>
       </div>
 
-      <div class="side-foot">
-        <button class="foot-btn" onClick=${() => A.openOverlay({ type: 'archive' })}><${Icon} n="archive" s=${14} />Arquivo<span class="count">${D.archive.length || ''}</span></button>
-        <button class="foot-btn" onClick=${() => A.openOverlay({ type: 'search', mode: 'command' })}><${Icon} n="cmd" s=${14} />Comandos<kbd>${MOD}K</kbd></button>
-      </div>
-
       <button class="profile-chip" title="Contas, cookies, histórico e favoritos deste Space" onClick=${() => A.openOverlay({ type: 'space', mode: 'edit', id: sp.id })}>
-        <${Icon} n=${sharers.length ? 'users' : 'lock'} s=${14} />
+        <${Icon} n=${sharers.length ? 'users' : 'lock'} s=${12} />
         <span class="grow ellipsis"><strong>${sp.name}</strong> · ${prof.name}</span>
         <span class="tag">${sharers.length ? 'compartilhado' : 'isolado'}</span>
       </button>
 
-      <${SpaceSwitcher} />
+      <div class="side-foot">
+        <button class="foot-ico" aria-label=${`Arquivo${D.archive.length ? ` (${D.archive.length})` : ''}`} title="Arquivo" onClick=${() => A.openOverlay({ type: 'archive' })}>
+          <${Icon} n="archive" s=${15} />${D.archive.length > 0 && html`<span class="badge"></span>`}
+        </button>
+        <${SpaceSwitcher} />
+        <button class="foot-ico" aria-label="Novo Space" title="Novo Space" onClick=${() => A.openOverlay({ type: 'space', mode: 'new' })}><${Icon} n="plus" s=${15} w=${2.1} /></button>
+      </div>
     </aside>`;
 }
 
@@ -305,13 +306,12 @@ function SpaceSwitcher() {
   return html`
     <div class="spaces" role="group" aria-label="Spaces">
       ${D.spaces.map((x, i) => {
-        const c = A.colorOf(x);
+        const c = A.themed(A.colorOf(x));
         const on = x.id === D.current;
-        return html`<button key=${x.id} class=${'space-btn' + (on ? ' on' : '')} style=${{ '--sc': c.accent }}
+        return html`<button key=${x.id} class=${'space-dot' + (on ? ' on' : '')} style=${{ '--sc': c.accent }}
           aria-label=${`Space ${x.name}${i < 9 ? ` (${MOD}${i + 1})` : ''}`} aria-pressed=${on} title=${`${x.name}${i < 9 ? ` · ${MOD}${i + 1}` : ''}`}
-          onClick=${() => A.goSpace(x.id)} onContextMenu=${(e) => menu(e, x, i)}>${initial(x.name)}</button>`;
+          onClick=${() => A.goSpace(x.id)} onContextMenu=${(e) => menu(e, x, i)}><span class="pip"></span></button>`;
       })}
-      <button class="space-btn add" aria-label="Novo Space" title="Novo Space" onClick=${() => A.openOverlay({ type: 'space', mode: 'new' })}><${Icon} n="plus" s=${16} w=${2.2} /></button>
     </div>`;
 }
 
@@ -523,7 +523,7 @@ function ArchiveOverlay() {
             last = g;
             const sp = A.space(a.spaceId);
             return html`${head}<div class="arch-row" key=${a.id}>
-              <span class="dot" style=${{ background: sp ? A.colorOf(sp).accent : '#999' }} title=${sp?.name || ''}></span>
+              <span class="dot" style=${{ background: sp ? A.themed(A.colorOf(sp)).accent : '#999' }} title=${sp?.name || ''}></span>
               <${Favicon} src=${a.favicon} label=${a.title} size=${16} />
               <span class="grow arch-text"><span class="ellipsis">${a.title}</span><span class="res-sub ellipsis">${sp?.name || 'Space excluído'} · ${prettyUrl(a.url)} · ${timeAgo(a.at)}</span></span>
               <button class="soft-btn" onClick=${() => A.restoreArchived(a.id)}><${Icon} n="restore" s=${13} />Restaurar</button>
@@ -545,7 +545,7 @@ function SpaceOverlay({ ov }) {
   const [profile, setProfile] = useState('new');
   const input = useRef(null);
   useEffect(() => input.current?.focus(), []);
-  const c = A.COLORS.find((x) => x.id === color);
+  const c = A.themed(A.COLORS.find((x) => x.id === color));
 
   const seen = new Set();
   const reuse = D.spaces.filter((x) => (seen.has(x.profileId) ? false : seen.add(x.profileId))).map((x) => ({
@@ -572,7 +572,7 @@ function SpaceOverlay({ ov }) {
         <div class="field">
           <span class="label">Cor</span>
           <div class="swatches" role="group" aria-label="Cor do Space">
-            ${A.COLORS.map((x) => html`<button type="button" key=${x.id} class=${'swatch' + (x.id === color ? ' on' : '')} style=${{ background: x.accent }} aria-label=${x.name} aria-pressed=${x.id === color} onClick=${() => setColor(x.id)}></button>`)}
+            ${A.COLORS.map((x) => html`<button type="button" key=${x.id} class=${'swatch' + (x.id === color ? ' on' : '')} style=${{ background: A.themed(x).accent }} aria-label=${x.name} aria-pressed=${x.id === color} onClick=${() => setColor(x.id)}></button>`)}
           </div>
         </div>
         <div class="field">

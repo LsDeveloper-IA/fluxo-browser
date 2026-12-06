@@ -10,16 +10,30 @@
 import { uid, toUrl, titleOf } from './util.js';
 
 export const COLORS = [
-  { id: 'anil', name: 'Anil', accent: '#4F5BD5', tint: '#E6E8F8', ink: '#232A66' },
-  { id: 'verde', name: 'Verde', accent: '#1D7354', tint: '#DFF0E8', ink: '#0F3D2C' },
-  { id: 'terracota', name: 'Terracota', accent: '#B04A25', tint: '#F6E7DF', ink: '#5A2410' },
-  { id: 'roxo', name: 'Roxo', accent: '#7444A8', tint: '#EEE7F7', ink: '#3A1F5C' },
-  { id: 'petroleo', name: 'Petróleo', accent: '#0F6A87', tint: '#E0EFF4', ink: '#0B3A4A' },
-  { id: 'vinho', name: 'Vinho', accent: '#A3355F', tint: '#F6E3EB', ink: '#4D1530' },
-  { id: 'ambar', name: 'Âmbar', accent: '#8A5A00', tint: '#F5EEDC', ink: '#45300A' },
-  { id: 'grafite', name: 'Grafite', accent: '#4A4F59', tint: '#EBECEE', ink: '#22252B' },
+  { id: 'anil', glow: '#9AA3F5', name: 'Anil', accent: '#4F5BD5', tint: '#E6E8F8', ink: '#232A66' },
+  { id: 'verde', glow: '#5FD3A3', name: 'Verde', accent: '#1D7354', tint: '#DFF0E8', ink: '#0F3D2C' },
+  { id: 'terracota', glow: '#F29A78', name: 'Terracota', accent: '#B04A25', tint: '#F6E7DF', ink: '#5A2410' },
+  { id: 'roxo', glow: '#BC98EC', name: 'Roxo', accent: '#7444A8', tint: '#EEE7F7', ink: '#3A1F5C' },
+  { id: 'petroleo', glow: '#62C6E2', name: 'Petróleo', accent: '#0F6A87', tint: '#E0EFF4', ink: '#0B3A4A' },
+  { id: 'vinho', glow: '#EF8CB3', name: 'Vinho', accent: '#A3355F', tint: '#F6E3EB', ink: '#4D1530' },
+  { id: 'ambar', glow: '#F0C25A', name: 'Âmbar', accent: '#8A5A00', tint: '#F5EEDC', ink: '#45300A' },
+  { id: 'grafite', glow: '#BFC4CE', name: 'Grafite', accent: '#4A4F59', tint: '#EBECEE', ink: '#22252B' },
 ];
 export const colorOf = (space) => COLORS.find((c) => c.id === space?.color) || COLORS[0];
+
+// Temas da interface (a página do site nunca muda).
+//  - claro: superfícies claras sobre a cor do Space.
+//  - vidro: vidro escuro, tons de cinza e só um toque de cor (a do Space).
+export const THEMES = [
+  { id: 'claro', name: 'Claro' },
+  { id: 'vidro', name: 'Vidro escuro' },
+];
+export const theme = () => (S.data?.theme === 'vidro' ? 'vidro' : 'claro');
+// Cores do Space já ajustadas ao tema atual.
+export function themed(c) {
+  if (theme() !== 'vidro') return c;
+  return { ...c, accent: c.glow, tint: '#121215', ink: '#E9E9EE' };
+}
 
 export const MAX_PANES = 4;
 export const AUTO_ARCHIVE_MS = 12 * 60 * 60 * 1000;
@@ -47,6 +61,7 @@ function freshState() {
     history: {},
     current: s1,
     sidebarHidden: false,
+    theme: 'claro',
   };
 }
 
@@ -58,6 +73,7 @@ function sanitize(s) {
   s.archive ||= [];
   s.history ||= {};
   s.profiles ||= {};
+  if (s.theme !== 'vidro') s.theme = 'claro';
   for (const sp of s.spaces) {
     if (!s.profiles[sp.profileId]) s.profiles[sp.profileId] = { id: sp.profileId, name: 'Perfil de ' + sp.name, favorites: [] };
     sp.pinned = (sp.pinned || []).filter((id) => s.tabs[id]);
@@ -612,6 +628,11 @@ export function moveSpace(id, dir) {
   if (i < 0 || j < 0 || j >= S.data.spaces.length) return;
   const [sp] = S.data.spaces.splice(i, 1);
   S.data.spaces.splice(j, 0, sp);
+  commit();
+}
+
+export function setTheme(id) {
+  S.data.theme = id === 'vidro' ? 'vidro' : 'claro';
   commit();
 }
 
