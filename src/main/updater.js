@@ -17,7 +17,10 @@ const { execFile, spawn } = require('child_process');
 const REPO = 'LsDeveloper-IA/fluxo-browser';
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
 const FIRST_CHECK_MS = 20 * 1000;
-const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+const CHECK_EVERY_MS = 60 * 60 * 1000;
+// Ao voltar para o Fluxo, procura de novo se a última busca tem mais de 20 min.
+const ON_FOCUS_AFTER_MS = 20 * 60 * 1000;
+let lastCheck = 0;
 
 let send = () => {};
 let state = { status: 'idle' }; // idle | checking | downloading | ready | error | unsupported
@@ -102,13 +105,18 @@ async function download(url, dest, onProgress) {
 }
 
 async function check({ manual = false } = {}) {
-  if (busy) return state;
+  if (busy) {
+    // Já está procurando ou baixando: só conta para quem pediu.
+    if (manual) send('update-state', { ...state, manual: true, nudge: true });
+    return state;
+  }
   if (ready) { setState({ status: 'ready', version: ready.version }); return state; }
   if (!canSelfUpdate()) {
     setState({ status: 'unsupported', reason: !app.isPackaged ? 'dev' : 'location', manual });
     return state;
   }
   busy = true;
+  lastCheck = Date.now();
   try {
     setState({ status: 'checking', manual });
     const rel = await latestRelease();
@@ -187,6 +195,9 @@ function setup(opts) {
   setTimeout(() => check(), FIRST_CHECK_MS);
   timer = setInterval(() => check(), CHECK_EVERY_MS);
   timer.unref?.();
+  app.on('browser-window-focus', () => {
+    if (lastCheck && Date.now() - lastCheck > ON_FOCUS_AFTER_MS) check();
+  });
 }
 
 module.exports = {

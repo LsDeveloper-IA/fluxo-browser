@@ -73,7 +73,8 @@ pelo aviso do Gatekeeper:
 - Cada push no `main` vira uma versão nova (`0.1.<número do build>`) em
   [Releases](https://github.com/LsDeveloper-IA/fluxo-browser/releases), com o
   `.dmg`, o `.zip` do Mac e o `.exe`.
-- O app procura versão nova 20 s depois de abrir e a cada 4 horas. Quando
+- O app procura versão nova 20 s depois de abrir, a cada hora e quando você
+  volta para a janela (se a última busca tiver mais de 20 min). Quando
   acha, baixa em segundo plano, confere o SHA-256 e a assinatura e mostra
   "Versão X pronta · Reiniciar" na barra lateral. Se você só fechar o Fluxo,
   ele instala ao sair e abre atualizado da próxima vez.
