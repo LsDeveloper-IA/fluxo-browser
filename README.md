@@ -23,15 +23,15 @@ Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
 Cada push no `main` gera os instaladores. No GitHub, abra **Actions >
 Instaladores**, entre na execução mais recente e baixe em **Artifacts**:
 
-- `Fluxo-mac`: `Fluxo-<versão>-arm64.dmg` (Mac com Apple Silicon, M1 em diante)
-  e `Fluxo-<versão>-x64.dmg` (Mac Intel).
+- `Fluxo-mac`: `Fluxo-<versão>-mac.dmg`, app universal (roda nativo em Mac
+  com Apple Silicon e em Mac Intel, sem Rosetta).
 - `Fluxo-windows`: `Fluxo-Setup-<versão>.exe`.
 
 ### Gerar no próprio computador
 
 ```bash
 npm install
-npm run dist:mac   # no Mac: cria dist/Fluxo-<versão>-arm64.dmg e -x64.dmg
+npm run dist:mac   # no Mac: cria dist/Fluxo-<versão>-mac.dmg (universal)
 npm run dist:win   # no Windows: cria dist/Fluxo-Setup-<versão>.exe
 ```
 
