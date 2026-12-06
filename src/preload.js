@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld('fluxo', {
   copyText: (text) => ipcRenderer.send('clipboard:write', text),
   clearProfile: (id) => ipcRenderer.invoke('profile:clear', id),
   info: () => ipcRenderer.invoke('app:info'),
+  uiReady: () => ipcRenderer.send('ui:ready'),
+  isDefaultBrowser: () => ipcRenderer.invoke('browser:is-default'),
+  makeDefaultBrowser: () => ipcRenderer.send('browser:make-default'),
+  onExternalUrl: on('external-url'),
   // Extensões, bloqueador e importação
   extProfiles: (list) => ipcRenderer.invoke('ext:profiles', list),
   extList: (profileId) => ipcRenderer.invoke('ext:list', profileId),

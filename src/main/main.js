@@ -2,7 +2,7 @@
 // Cria a janela, o menu com os atalhos, cuida das páginas (webviews) e
 // guarda o estado em disco. Toda a interface vive no renderer.
 const {
-  app, BrowserWindow, Menu, MenuItem, ipcMain, webContents, session, clipboard, shell, nativeTheme,
+  app, BrowserWindow, Menu, MenuItem, ipcMain, webContents, session, clipboard, shell, nativeTheme, screen,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -389,6 +389,15 @@ function createWindow() {
     prefs.contextIsolation = true;
     prefs.sandbox = true;
     if (!params.partition || !params.partition.startsWith(PARTITION_PREFIX)) { event.preventDefault(); return; }
+    const m = TAB_SRC.exec(params.src || '');
+    let restore = null;
+    if (m) {
+      const [, tid, r, url] = m;
+      let target = '';
+      try { target = decodeURIComponent(url); } catch { /* endereço inválido */ }
+      if (r === '1' && navData[tid]) { restore = navData[tid]; params.src = ''; } else params.src = target || 'about:blank';
+      attachQueue.push({ tid, restore });
+    } else attachQueue.push(null);
     // Liga as extensões do perfil antes da primeira página dele carregar.
     extensions.ensure(params.partition.slice(PARTITION_PREFIX.length));
     if (params.src && /^(file|javascript):/i.test(params.src)) params.src = 'about:blank';
@@ -681,6 +690,7 @@ ipcMain.on('browser:make-default', () => makeDefaultBrowser());
 
 // ---------- Ciclo de vida ----------
 app.whenReady().then(() => {
+  if (!gotLock) return;
   extensions.setup({ getWindow: () => win, send: (ch, arg) => { if (win && !win.isDestroyed()) win.webContents.send(ch, arg); } });
   buildMenu();
   createWindow();

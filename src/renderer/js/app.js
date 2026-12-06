@@ -37,6 +37,8 @@ const layer = new WebviewLayer(pagesRoot, {
   focus: (tid) => onGuestFocus(tid),
 });
 
+layer.zoomFor = (url) => A.zoomOf(url);
+
 // Páginas de um perfil só nascem depois que as extensões dele carregaram
 // (no máximo ~2,5 s na abertura); assim o gerenciador de senhas já age nelas.
 const profileReady = new Set();
@@ -230,6 +232,9 @@ new ResizeObserver(() => layer.sync()).observe(document.body);
 setInterval(() => { A.autoArchive(); A.saveNow(false); }, 5 * 60 * 1000);
 
 await A.load();
+// Abas que vieram do disco voltam com Voltar/Avançar e rolagem.
+for (const tid of Object.keys(A.d().tabs)) layer.restorable.add(tid);
+checkDownloads();
 syncProfiles();
 if (!A.space().view) A.rt.inlineFocus++;
 render(html`<${App} layer=${layer} />`, document.getElementById('root'));
@@ -246,3 +251,6 @@ async function checkDownloads() {
   if (changed) A.commit({ save: false });
 }
 window.__fluxoCheckDownloads = checkDownloads;
+
+// Interface pronta: o processo principal já pode mandar os links que chegaram antes.
+window.fluxo.uiReady();
