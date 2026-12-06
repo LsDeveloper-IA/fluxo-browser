@@ -13,7 +13,7 @@ export const SEARCH_URL = 'https://www.google.com/search?q=';
 export function toUrl(input) {
   const q = (input || '').trim();
   if (!q) return null;
-  if (/^(https?|about|data|chrome):/i.test(q)) return q;
+  if (/^(https?|about|data|chrome|chrome-extension):/i.test(q)) return q;
   if (/\s/.test(q)) return SEARCH_URL + encodeURIComponent(q);
   if (/^localhost(:\d+)?(\/.*)?$/i.test(q)) return 'http://' + q;
   if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/.*)?$/.test(q)) return 'http://' + q;

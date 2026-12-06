@@ -52,6 +52,32 @@ Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
   aparecer flutuando.
 - Buscar na página, zoom, voltar/avançar, menu de contexto nas páginas,
   pop-ups de login (OAuth) e links que abrem em nova aba.
+- **Extensões do Chrome, por perfil**: instale pela Chrome Web Store (o botão
+  "Usar no Chrome" funciona), de uma pasta ou trazendo do Dia/Chrome. Cada
+  perfil tem as suas: o que você instala no Trabalho não aparece no Pessoal.
+  Os ícones ficam logo abaixo do endereço, na barra lateral; clique abre o
+  popup, clique direito mostra as opções. Lista e remoção pelo ⌘K →
+  "Extensões deste perfil".
+- **Bloqueador de anúncios embutido**, ligado por padrão e por perfil (⌘K →
+  "bloqueador"). Usa o mecanismo do Ghostery com as listas do uBlock.
+- **Importar do Dia, Arc, Chrome, Brave ou Edge** (⌘K → "importar"):
+  favoritos (aparecem na pesquisa), histórico, sessões dos sites (cookies,
+  para continuar logado; no Mac pede a senha do Keychain) e extensões, para o
+  perfil que você escolher.
+
+### Limites das extensões no Electron
+
+- O uBlock Origin não roda: a versão clássica saiu da Chrome Web Store e a
+  "Lite" depende de uma API que o Electron não tem. Por isso o bloqueador é
+  embutido.
+- Com o bloqueador ligado num perfil, extensões que usam `chrome.webRequest`
+  nesse perfil não recebem esses eventos (o Electron aceita um só ouvinte).
+- Atalhos de teclado das extensões (`chrome.commands`) ainda não funcionam.
+- Senhas salvas não são importadas: o Fluxo não guarda senhas. Exporte do
+  navegador antigo para o Bitwarden ou o 1Password e use a extensão.
+- A integração com o app de desktop do 1Password (desbloqueio com Touch ID)
+  depende de "native messaging", que o Electron não oferece; o login direto na
+  extensão funciona.
 
 ## Atalhos
 
@@ -81,6 +107,9 @@ No Windows, troque ⌘ por Ctrl.
 ```
 src/main/main.js        janela, menu e atalhos, segurança das páginas, IPC
 src/main/store.js       estado salvo em JSON (escrita atômica)
+src/main/extensions.js  extensões por perfil (Web Store, pasta, popups, abas)
+src/main/adblock.js     bloqueador de anúncios por perfil
+src/main/importer.js    importação do Dia, Arc, Chrome, Brave e Edge
 src/preload.js          ponte segura entre interface e processo principal
 src/renderer/index.html
 src/renderer/styles.css visual e animações
@@ -108,5 +137,5 @@ Decisões técnicas:
 - Regras de links (abrir links de outros apps no Space certo) e ser navegador
   padrão.
 - Redimensionar painéis do split arrastando.
-- Extensões do Chrome, downloads com painel próprio, importação de favoritos.
+- Downloads com painel próprio.
 - Empacotar instaladores (.dmg e .exe) com assinatura.

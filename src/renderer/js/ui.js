@@ -1,7 +1,7 @@
 // Interface do Fluxo (Preact + htm, sem etapa de build).
 import { html, useState, useEffect, useRef, useLayoutEffect } from '../../../node_modules/htm/preact/standalone.module.js';
 import * as A from './state.js';
-import { suggestions, paneSearch } from './search.js';
+import { suggestions, paneSearch, openWebStore } from './search.js';
 import { MOD, SHIFT, isMac, prettyUrl, titleOf, initial, timeAgo, matches, hostOf } from './util.js';
 
 // ---------- Ícones (traço simples, originais) ----------
@@ -21,6 +21,10 @@ const PATHS = {
   pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6"/>',
   cmd: '<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
   restore: '<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5"/>',
+  puzzle: '<path d="M9 4.5a2 2 0 0 1 4 0V6h3a1 1 0 0 1 1 1v3h-1.5a2 2 0 0 0 0 4H17v3a1 1 0 0 1-1 1h-3v-1.5a2 2 0 0 0-4 0V18H6a1 1 0 0 1-1-1v-3h1.5a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h3z"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 };
 const Icon = ({ n, s = 16, w = 1.9 }) => html`<svg aria-hidden="true" width=${s} height=${s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${w} stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML=${{ __html: PATHS[n] }}></svg>`;
 
@@ -80,6 +84,8 @@ export function App({ layer }) {
       ${ov?.type === 'archive' && html`<${ArchiveOverlay} />`}
       ${ov?.type === 'space' && html`<${SpaceOverlay} key=${ov.mode + (ov.id || '')} ov=${ov} />`}
       ${ov?.type === 'find' && html`<${FindBar} layer=${layer} />`}
+      ${ov?.type === 'extensions' && html`<${ExtensionsOverlay} />`}
+      ${ov?.type === 'import' && html`<${ImportOverlay} />`}
       ${A.rt.toast && html`<${Toast} key=${A.rt.toast.id} t=${A.rt.toast} />`}
     </div>`;
 }
@@ -118,6 +124,8 @@ function Sidebar() {
         ${A.rt.loading[ftid] && html`<span class="spinner" aria-label="Carregando"></span>`}
         <kbd>${MOD}T</kbd>
       </button>
+
+      <${ExtensionBar} prof=${prof} />
 
       <${Favorites} prof=${prof} />
 
@@ -623,5 +631,183 @@ function Toast({ t }) {
     <div class="toast" role="status">
       <span>${t.text}</span>
       ${t.action && html`<button onClick=${() => { A.rt.toast = null; t.action.run(); }}>${t.action.label}</button>`}
+    </div>`;
+}
+
+// ---------- Extensões ----------
+// Ícones das extensões do perfil, logo abaixo do endereço (sem barra superior).
+// Clicar abre o popup da extensão ao lado; o botão de peça abre a lista.
+function ExtensionBar({ prof }) {
+  const list = A.rt.ext[prof.id] || [];
+  if (!list.length) return null;
+  return html`
+    <div class="ext-bar" role="toolbar" aria-label="Extensões">
+      <browser-action-list key=${prof.id} class="ext-actions" partition=${'persist:fluxo-' + prof.id} tab=${A.rt.activeWc || -1} alignment="bottom right"></browser-action-list>
+      <span class="grow"></span>
+      <button class="icon-btn ext-more" aria-label="Extensões deste perfil" title="Extensões deste perfil" onClick=${() => A.openOverlay({ type: 'extensions' })}><${Icon} n="puzzle" s=${15} w=${1.8} /></button>
+    </div>`;
+}
+
+const SUGGESTED = [
+  { name: 'Bitwarden', url: 'https://chromewebstore.google.com/detail/nngceckbapebfimnlniiiahkandclblb' },
+  { name: '1Password', url: 'https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa' },
+];
+
+function ExtensionsOverlay() {
+  const D = A.d();
+  const sp = A.space();
+  const prof = A.profileOf(sp);
+  const list = A.rt.ext[prof.id];
+  const users = D.spaces.filter((x) => x.profileId === prof.id).map((x) => x.name);
+  useEffect(() => { A.refreshExtensions(prof.id); }, [prof.id]);
+
+  const addFolder = async () => {
+    const r = await window.fluxo.extInstallFolder(prof.id);
+    if (r?.ok) A.showToast(`“${r.name}” adicionada ao perfil “${prof.name}”`);
+    else if (r && !r.canceled) A.showToast(r.error || 'Não deu para adicionar essa extensão');
+    A.refreshExtensions(prof.id);
+  };
+  const remove = async (e) => {
+    if (!window.confirm(`Remover “${e.name}” do perfil “${prof.name}”? Os dados dela neste perfil são apagados.`)) return;
+    await window.fluxo.extRemove(prof.id, e.id);
+    A.showToast(`“${e.name}” removida`);
+    A.refreshExtensions(prof.id);
+  };
+  const open = (url) => { A.closeOverlay(); const t = A.openTab(url); if (t) window.__fluxoFocus?.(t.id); };
+
+  return html`
+    <div class="scrim" onMouseDown=${(e) => { if (e.target === e.currentTarget) A.closeOverlay(); }}>
+      <div class="dialog ext-dialog" role="dialog" aria-label="Extensões" tabindex="-1" ref=${(el) => el && !el.contains(document.activeElement) && el.focus()}
+        onKeyDown=${(e) => { if (e.key === 'Escape') A.closeOverlay(); }}>
+        <div>
+          <strong class="dlg-title big">Extensões</strong>
+          <div class="muted small dlg-sub">Perfil “${prof.name}” · vale para ${users.length > 1 ? 'os Spaces ' : 'o Space '}${users.join(', ')}. Outros perfis não enxergam estas extensões.</div>
+        </div>
+
+        <div class="ext-actions-row">
+          <button class="soft-btn lg" onClick=${() => { A.closeOverlay(); openWebStore(); }}><${Icon} n="plus" s=${14} />Chrome Web Store</button>
+          <button class="soft-btn lg" onClick=${addFolder}>De uma pasta…</button>
+          <button class="soft-btn lg" onClick=${() => A.openOverlay({ type: 'import', preset: 'extensions' })}><${Icon} n="download" s=${14} />Do Dia ou Chrome</button>
+        </div>
+
+        <div class="ext-list">
+          ${list === undefined && html`<div class="empty-note">Carregando…</div>`}
+          ${list && !list.length && html`
+            <div class="empty-note">
+              Nenhuma extensão neste perfil. Para começar, um gerenciador de senhas:
+              ${SUGGESTED.map((x) => html` <button class="link-btn" key=${x.name} onClick=${() => open(x.url)}>${x.name}</button>`)}.
+            </div>`}
+          ${(list || []).map((e) => html`
+            <div class="ext-row" key=${e.id}>
+              <${Favicon} src=${e.icon} label=${e.name} size=${24} />
+              <span class="grow arch-text">
+                <span class="ellipsis">${e.name}</span>
+                <span class="res-sub ellipsis">versão ${e.version}${e.hasAction ? '' : ' · sem ícone na barra lateral'}</span>
+              </span>
+              ${e.options && html`<button class="soft-btn" onClick=${() => open(e.options)}>Opções</button>`}
+              <button class="soft-btn" onClick=${() => remove(e)}>Remover</button>
+            </div>`)}
+        </div>
+
+        <button class=${'opt toggle-opt' + (prof.adblock ? ' on' : '')} aria-pressed=${!!prof.adblock} onClick=${() => A.setAdblock(prof.id, !prof.adblock)}>
+          <span class="row-ico"><${Icon} n="shield" s=${18} /></span>
+          <span class="grow"><span class="opt-label">Bloqueador de anúncios e rastreadores</span>
+            <span class="opt-sub">Embutido no Fluxo, com as listas do uBlock (EasyList e outras). O uBlock Origin em si não roda mais em navegadores Chromium.</span></span>
+          <span class=${'switch' + (prof.adblock ? ' on' : '')} aria-hidden="true"></span>
+        </button>
+
+        <div class="muted small">Ícone no topo da barra lateral: clique para abrir a extensão, clique direito para opções. Atalhos de teclado das extensões ainda não funcionam no Fluxo.</div>
+      </div>
+    </div>`;
+}
+
+// ---------- Importar de outro navegador ----------
+const WHAT = [
+  { id: 'bookmarks', label: 'Favoritos', sub: 'Aparecem na pesquisa (⌘T e ⌘K) como “Favorito”.' },
+  { id: 'history', label: 'Histórico', sub: 'Os 1.500 sites mais recentes, para a pesquisa completar endereços.' },
+  { id: 'cookies', label: 'Continuar logado nos sites', sub: 'Copia as sessões (cookies). O Mac pede sua senha para liberar a chave do navegador.', needs: 'canCookies' },
+  { id: 'extensions', label: 'Extensões', sub: 'Copia as extensões instaladas. Você entra nelas de novo (o gerenciador de senhas pede login).', needs: 'hasExtensions' },
+];
+
+function ImportOverlay() {
+  const D = A.d();
+  const ov = A.rt.overlay;
+  const [sources, setSources] = useState(null);
+  const [src, setSrc] = useState(null);
+  const [pid, setPid] = useState(A.profileOf().id);
+  const [what, setWhat] = useState(ov.preset === 'extensions' ? { extensions: true } : { bookmarks: true, history: true, cookies: true, extensions: true });
+  const [step, setStep] = useState('pick'); // pick | running | done
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    window.fluxo.importSources().then((list) => {
+      setSources(list);
+      setSrc((list.find((x) => x.id.startsWith('dia:')) || list[0])?.id || null);
+    });
+  }, []);
+  const cur = sources?.find((x) => x.id === src);
+  const avail = (w) => !w.needs || cur?.[w.needs];
+  const chosen = WHAT.filter((w) => what[w.id] && avail(w));
+
+  const seenP = new Set();
+  const profs = D.spaces.filter((x) => (seenP.has(x.profileId) ? false : seenP.add(x.profileId))).map((x) => ({
+    id: x.profileId, name: D.profiles[x.profileId].name, spaces: D.spaces.filter((y) => y.profileId === x.profileId).map((y) => y.name).join(', '),
+  }));
+
+  const run = async () => {
+    setStep('running');
+    const flags = Object.fromEntries(chosen.map((w) => [w.id, true]));
+    const res = await window.fluxo.importRun({ sourceId: src, profileId: pid, what: flags });
+    const merged = res.error ? {} : A.mergeImport(pid, res);
+    setResult({ ...res, merged });
+    setStep('done');
+    if (flags.extensions) A.refreshExtensions(pid);
+  };
+  const close = () => A.closeOverlay();
+
+  return html`
+    <div class="scrim" onMouseDown=${(e) => { if (e.target === e.currentTarget && step !== 'running') close(); }}>
+      <div class="dialog" role="dialog" aria-label="Importar de outro navegador" tabindex="-1" ref=${(el) => el && !el.contains(document.activeElement) && el.focus()}
+        onKeyDown=${(e) => { if (e.key === 'Escape' && step !== 'running') close(); }}>
+        <strong class="dlg-title big">Importar de outro navegador</strong>
+        ${step === 'pick' && html`
+          ${sources === null && html`<div class="empty-note">Procurando navegadores…</div>`}
+          ${sources && !sources.length && html`<div class="empty-note">Não encontrei Dia, Arc, Chrome, Brave nem Edge neste computador.</div>`}
+          ${sources?.length > 0 && html`
+            <div class="field">
+              <span class="label">De onde</span>
+              ${sources.map((x) => html`<button type="button" key=${x.id} class=${'opt' + (src === x.id ? ' on' : '')} aria-pressed=${src === x.id} onClick=${() => setSrc(x.id)}>
+                <span class="radio"></span><span><span class="opt-label">${x.browser}</span><span class="opt-sub">${x.profile}</span></span></button>`)}
+            </div>
+            <div class="field">
+              <span class="label">O que trazer</span>
+              ${WHAT.map((w) => html`<button type="button" key=${w.id} disabled=${!avail(w)} class=${'opt' + (what[w.id] && avail(w) ? ' on' : '')} aria-pressed=${!!what[w.id] && avail(w)}
+                onClick=${() => setWhat({ ...what, [w.id]: !what[w.id] })}>
+                <span class="check">${what[w.id] && avail(w) && html`<${Icon} n="check" s=${12} w=${3} />`}</span>
+                <span><span class="opt-label">${w.label}</span><span class="opt-sub">${avail(w) ? w.sub : 'Não disponível para este navegador neste sistema.'}</span></span></button>`)}
+            </div>
+            <div class="field">
+              <span class="label">Para qual perfil</span>
+              ${profs.map((p) => html`<button type="button" key=${p.id} class=${'opt' + (pid === p.id ? ' on' : '')} aria-pressed=${pid === p.id} onClick=${() => setPid(p.id)}>
+                <span class="radio"></span><span><span class="opt-label">${p.name}</span><span class="opt-sub">Spaces: ${p.spaces}</span></span></button>`)}
+            </div>
+            <div class="muted small">Senhas salvas não vêm junto: o Fluxo não guarda senhas. Exporte as senhas do ${cur?.browser || 'navegador'} para o Bitwarden ou o 1Password e use a extensão dele aqui.</div>`}
+          <div class="dlg-actions">
+            <button type="button" class="soft-btn lg" onClick=${close}>Cancelar</button>
+            <button type="button" class="primary-btn" disabled=${!cur || !chosen.length} onClick=${run}>Importar</button>
+          </div>`}
+        ${step === 'running' && html`<div class="import-running"><span class="spinner"></span><span>Importando do ${cur?.browser}… ${what.cookies && cur?.canCookies ? 'Se o Mac pedir, clique em “Permitir”.' : ''}</span></div>`}
+        ${step === 'done' && result && html`
+          <ul class="import-summary">
+            ${result.error && html`<li>${result.error}</li>`}
+            ${result.bookmarks && html`<li><strong>${result.merged.bookmarks ?? 0}</strong> favoritos novos (de ${result.bookmarks.length}).</li>`}
+            ${result.history && html`<li><strong>${result.merged.history ?? 0}</strong> endereços no histórico.</li>`}
+            ${result.historyError && html`<li>Histórico: não deu para ler (${result.historyError}).</li>`}
+            ${result.cookies && html`<li>${result.cookies.ok ? html`Sessões: <strong>${result.cookies.count}</strong> cookies copiados. Recarregue os sites abertos.` : 'Sessões: ' + result.cookies.error}</li>`}
+            ${result.extensions && html`<li>Extensões: ${result.extensions.added.length ? html`<strong>${result.extensions.added.map((x) => x.name).join(', ')}</strong>` : 'nenhuma nova'}.
+              ${result.extensions.failed.length > 0 && html` Não carregaram: ${result.extensions.failed.map((x) => x.name).join(', ')}.`}</li>`}
+          </ul>
+          <div class="dlg-actions"><button type="button" class="primary-btn" onClick=${close}>Pronto</button></div>`}
+      </div>
     </div>`;
 }
