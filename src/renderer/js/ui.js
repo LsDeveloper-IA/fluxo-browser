@@ -21,6 +21,12 @@ const PATHS = {
   pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6"/>',
   cmd: '<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
   restore: '<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5"/>',
+  download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5"/><path d="M12 8v4.5l3 2"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  pause: '<path d="M9 6v12M15 6v12"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+  trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
 };
 const Icon = ({ n, s = 16, w = 1.9 }) => html`<svg aria-hidden="true" width=${s} height=${s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${w} stroke-linecap="round" stroke-linejoin="round" dangerouslySetInnerHTML=${{ __html: PATHS[n] }}></svg>`;
 
@@ -78,8 +84,10 @@ export function App({ layer }) {
       <${Content} />
       ${ov?.type === 'search' && html`<${SearchOverlay} key=${'s' + ov.mode} ov=${ov} />`}
       ${ov?.type === 'archive' && html`<${ArchiveOverlay} />`}
+      ${ov?.type === 'history' && html`<${HistoryOverlay} key=${'h' + (ov.query || '')} ov=${ov} />`}
+      ${ov?.type === 'downloads' && html`<${DownloadsPanel} />`}
       ${ov?.type === 'space' && html`<${SpaceOverlay} key=${ov.mode + (ov.id || '')} ov=${ov} />`}
-      ${ov?.type === 'find' && html`<${FindBar} layer=${layer} />`}
+      ${ov?.type === 'find' && html`<${FindBar} key=${'f' + A.focusedTabId()} layer=${layer} ov=${ov} />`}
       ${A.rt.toast && html`<${Toast} key=${A.rt.toast.id} t=${A.rt.toast} />`}
     </div>`;
 }
@@ -115,6 +123,8 @@ function Sidebar() {
       <button class="url-btn" onClick=${() => A.openOverlay({ type: 'search', mode: ft ? 'location' : 'new' })} title="Editar endereço (${MOD}L)">
         <${Icon} n="search" s=${14} w=${2.2} />
         <span class="url-text">${ft ? prettyUrl(ft.url) : 'Buscar ou digitar endereço'}</span>
+        ${ft && A.zoomOf(ft.url) !== 1 && html`<span class="zoom-chip" role="button" tabindex="0" title=${`Zoom deste site. Clique para voltar a 100% (${MOD}0)`}
+          onClick=${(e) => { e.stopPropagation(); window.__fluxoZoom?.(0); }}>${Math.round(A.zoomOf(ft.url) * 100)}%</span>`}
         ${A.rt.loading[ftid] && html`<span class="spinner" aria-label="Carregando"></span>`}
         <kbd>${MOD}T</kbd>
       </button>
@@ -139,6 +149,7 @@ function Sidebar() {
           <${Icon} n="archive" s=${15} />${D.archive.length > 0 && html`<span class="badge"></span>`}
         </button>
         <${SpaceSwitcher} />
+        <${DownloadsButton} />
         <button class="foot-ico" aria-label="Novo Space" title="Novo Space" onClick=${() => A.openOverlay({ type: 'space', mode: 'new' })}><${Icon} n="plus" s=${15} w=${2.1} /></button>
       </div>
     </aside>`;
@@ -593,28 +604,222 @@ function SpaceOverlay({ ov }) {
 }
 
 // ---------- Buscar na página ----------
-function FindBar({ layer }) {
+// Buscar na página (⌘F). Lembra a última busca; ⌘G / ⌘⇧G andam entre os
+// resultados mesmo com o foco dentro da página.
+function FindBar({ layer, ov }) {
   const tid = A.focusedTabId();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(A.rt.findQuery || '');
   const [res, setRes] = useState(null);
   const input = useRef(null);
-  useEffect(() => { input.current?.focus(); window.__fluxoFound = (id, r) => { if (id === tid) setRes(r); }; return () => { window.__fluxoFound = null; layer.call(tid, (wv) => wv.stopFindInPage('clearSelection')); }; }, []);
-  const find = (text, opts = {}) => {
+  const qRef = useRef(q);
+  qRef.current = q;
+
+  // Electron: findNext true começa uma busca nova; false vai para o próximo.
+  const find = (text, { next = false, forward = true } = {}) => {
     if (!text) { layer.call(tid, (wv) => wv.stopFindInPage('clearSelection')); setRes(null); return; }
-    layer.call(tid, (wv) => wv.findInPage(text, opts));
+    layer.call(tid, (wv) => wv.findInPage(text, { findNext: !next, forward }));
   };
+  useEffect(() => {
+    const el = input.current;
+    el?.focus();
+    el?.select();
+    window.__fluxoFound = (id, r) => { if (id === tid) setRes(r); };
+    window.__fluxoFindFocus = () => { input.current?.focus(); input.current?.select(); };
+    window.__fluxoFindStep = (forward) => {
+      if (!qRef.current) { input.current?.focus(); return; }
+      find(qRef.current, { next: true, forward });
+    };
+    if (q) {
+      find(q);
+      if (ov?.step) setTimeout(() => find(q, { next: true, forward: ov.step > 0 }), 60);
+    }
+    return () => {
+      window.__fluxoFound = null;
+      window.__fluxoFindFocus = null;
+      window.__fluxoFindStep = null;
+      layer.call(tid, (wv) => wv.stopFindInPage('keepSelection'));
+    };
+  }, []);
+
+  const none = res && q && res.matches === 0;
   return html`
-    <div class="findbar" role="search">
+    <div class=${'findbar' + (none ? ' none' : '')} role="search">
+      <${Icon} n="search" s=${14} w=${2.2} />
       <label for="fq" class="sr">Buscar na página</label>
-      <input id="fq" ref=${input} value=${q} placeholder="Buscar na página" onInput=${(e) => { setQ(e.currentTarget.value); find(e.currentTarget.value); }}
+      <input id="fq" ref=${input} value=${q} placeholder="Buscar na página" autocomplete="off" spellcheck="false"
+        onInput=${(e) => { const v = e.currentTarget.value; setQ(v); A.rt.findQuery = v; find(v); }}
         onKeyDown=${(e) => {
-          if (e.key === 'Enter') find(q, { findNext: true, forward: !e.shiftKey });
-          if (e.key === 'Escape') A.closeOverlay();
+          if (e.key === 'Enter') { e.preventDefault(); find(q, { next: true, forward: !e.shiftKey }); }
+          if (e.key === 'Escape') { e.preventDefault(); A.closeOverlay(); }
         }} />
-      <span class="muted small">${res && q ? `${res.activeMatchOrdinal || 0}/${res.matches}` : ''}</span>
-      <button class="icon-btn" aria-label="Anterior" onClick=${() => find(q, { findNext: true, forward: false })}><${Icon} n="back" s=${14} /></button>
-      <button class="icon-btn" aria-label="Próximo" onClick=${() => find(q, { findNext: true, forward: true })}><${Icon} n="fwd" s=${14} /></button>
-      <button class="icon-btn" aria-label="Fechar" onClick=${A.closeOverlay}><${Icon} n="x" s=${14} /></button>
+      <span class="find-count" aria-live="polite">${!q || !res ? '' : none ? 'Nada' : `${res.activeMatchOrdinal || 0} de ${res.matches}`}</span>
+      <button class="icon-btn" aria-label="Anterior" title=${`Anterior (${MOD}${SHIFT}G)`} disabled=${!q} onClick=${() => find(q, { next: true, forward: false })}><${Icon} n="back" s=${14} /></button>
+      <button class="icon-btn" aria-label="Próximo" title=${`Próximo (${MOD}G)`} disabled=${!q} onClick=${() => find(q, { next: true, forward: true })}><${Icon} n="fwd" s=${14} /></button>
+      <button class="icon-btn" aria-label="Fechar" title="Esc" onClick=${A.closeOverlay}><${Icon} n="x" s=${14} /></button>
+    </div>`;
+}
+
+// ---------- Histórico ----------
+function dayLabel(ts) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const t0 = d0.getTime();
+  if (ts >= t0) return 'Hoje';
+  if (ts >= t0 - 86400000) return 'Ontem';
+  const d = new Date(ts);
+  const opts = ts >= t0 - 6 * 86400000 ? { weekday: 'long' } : { weekday: 'short', day: 'numeric', month: 'long', ...(d.getFullYear() !== d0.getFullYear() ? { year: 'numeric' } : {}) };
+  return d.toLocaleDateString('pt-BR', opts);
+}
+const hhmm = (ts) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+function HistoryOverlay({ ov }) {
+  const [q, setQ] = useState(ov.query || '');
+  const [sel, setSel] = useState(0);
+  const input = useRef(null);
+  const listRef = useRef(null);
+  useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
+  useEffect(() => setSel(0), [q]);
+  useEffect(() => { listRef.current?.querySelector('.arch-row.sel')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
+  const sp = A.space();
+  const prof = A.profileOf(sp);
+  const all = A.historyOf(sp);
+  const list = (q.trim() ? all.filter((h) => matches(q, h.title, h.url)) : all).slice(0, 400);
+  const open = (h, where) => {
+    A.rt.overlay = null;
+    if (where === 'split') A.openInSplit(h.url);
+    else { const t = A.openTab(h.url); if (t) window.__fluxoFocus?.(t.id); }
+    A.commit({ save: false });
+  };
+  const onKey = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel((x) => Math.min(x + 1, list.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((x) => Math.max(x - 1, 0)); }
+    else if (e.key === 'Enter' && list[sel]) { e.preventDefault(); open(list[sel], e.shiftKey ? 'split' : 'tab'); }
+    else if (e.key === 'Escape') { e.preventDefault(); A.closeOverlay(); }
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && (e.metaKey || e.ctrlKey) && list[sel]) { e.preventDefault(); A.removeHistory(list[sel].url, sp); }
+  };
+  const clear = () => {
+    if (window.confirm(`Apagar todo o histórico do perfil “${prof.name}”? Logins e cookies continuam.`)) A.clearHistory(sp);
+  };
+  let last = null;
+  return html`
+    <div class="scrim" onMouseDown=${(e) => { if (e.target === e.currentTarget) A.closeOverlay(); }}>
+      <div class="palette archive" role="dialog" aria-label="Histórico">
+        <div class="palette-input">
+          <strong class="dlg-title">Histórico</strong>
+          <label for="hq" class="sr">Pesquisar no histórico</label>
+          <input id="hq" ref=${input} class="boxed" value=${q} placeholder="Pesquisar por título ou endereço…" autocomplete="off" spellcheck="false"
+            onInput=${(e) => setQ(e.currentTarget.value)} onKeyDown=${onKey} />
+          <button class="esc" onClick=${A.closeOverlay}>Esc</button>
+        </div>
+        <div class="results" ref=${listRef} role="listbox">
+          ${list.map((h, i) => {
+            const g = dayLabel(h.at);
+            const head = g !== last ? html`<div class="group-head">${g}</div>` : null;
+            last = g;
+            return html`${head}<div key=${h.url} role="option" aria-selected=${i === sel} class=${'arch-row hist-row' + (i === sel ? ' sel' : '')}
+              onMouseMove=${() => sel !== i && setSel(i)} onClick=${() => open(h)}>
+              <${Favicon} label=${hostOf(h.url)} size=${16} />
+              <span class="grow arch-text"><span class="ellipsis">${h.title || prettyUrl(h.url)}</span><span class="res-sub ellipsis">${prettyUrl(h.url)}</span></span>
+              <span class="res-sub hist-time">${hhmm(h.at)}</span>
+              <button class="row-x show" aria-label=${'Apagar do histórico: ' + (h.title || h.url)} title="Apagar do histórico"
+                onClick=${(e) => { e.stopPropagation(); A.removeHistory(h.url, sp); }}><${Icon} n="x" s=${12} w=${2.2} /></button>
+            </div>`;
+          })}
+          ${!list.length && html`<div class="empty-note pad">${all.length ? 'Nada no histórico com esse texto.' : 'O histórico deste perfil está vazio.'}</div>`}
+        </div>
+        <div class="palette-foot hist-foot">
+          <span class="grow">Perfil “${prof.name}”. Enter abre numa aba nova; ${SHIFT}Enter abre ao lado.</span>
+          ${all.length > 0 && html`<button class="text-btn" onClick=${clear}>Limpar histórico</button>`}
+        </div>
+      </div>
+    </div>`;
+}
+
+// ---------- Downloads ----------
+const MB = 1024 * 1024;
+function size(n) {
+  if (!(n > 0)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < MB) return `${Math.round(n / 1024)} KB`;
+  if (n < 1024 * MB) return `${(n / MB).toFixed(n < 10 * MB ? 1 : 0).replace('.', ',')} MB`;
+  return `${(n / 1024 / MB).toFixed(1).replace('.', ',')} GB`;
+}
+
+function dlProgress() {
+  const active = A.d().downloads.filter((x) => x.state === 'progressing');
+  if (!active.length) return null;
+  const total = active.reduce((a, x) => a + (x.total || 0), 0);
+  const got = active.reduce((a, x) => a + (x.received || 0), 0);
+  return { n: active.length, ratio: total > 0 ? Math.min(1, got / total) : null };
+}
+
+function DownloadsButton() {
+  const D = A.d();
+  if (!D.downloads.length) return null;
+  const p = dlProgress();
+  const R = 7.5;
+  const C = 2 * Math.PI * R;
+  return html`
+    <button class=${'foot-ico dl-btn' + (p ? ' active' : '')} aria-label=${p ? `Downloads: ${p.n} em andamento` : 'Downloads'} title=${`Downloads (${MOD}${SHIFT}J)`}
+      onClick=${() => A.openOverlay({ type: 'downloads' })}>
+      ${p && html`<svg class=${'dl-ring' + (p.ratio === null ? ' spin' : '')} width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+        <circle cx="11" cy="11" r=${R} class="track" />
+        <circle cx="11" cy="11" r=${R} class="bar" stroke-dasharray=${C} stroke-dashoffset=${C * (1 - (p.ratio ?? 0.25))} />
+      </svg>`}
+      <${Icon} n="download" s=${p ? 11 : 15} w=${p ? 2.4 : 1.9} />
+      ${!p && A.rt.dlUnseen && html`<span class="badge"></span>`}
+    </button>`;
+}
+
+function DownloadsPanel() {
+  const D = A.d();
+  useEffect(() => { A.rt.dlUnseen = false; window.__fluxoCheckDownloads?.(); }, []);
+  const list = D.downloads;
+  const status = (x) => {
+    if (x.state === 'progressing') {
+      const pct = x.total > 0 ? ` · ${Math.round((100 * x.received) / x.total)}%` : '';
+      return x.paused ? `Pausado · ${size(x.received)}${x.total ? ' de ' + size(x.total) : ''}` : `${size(x.received) || '0 KB'}${x.total ? ' de ' + size(x.total) : ''}${pct}`;
+    }
+    if (x.state === 'completed') return x.missing ? 'Arquivo apagado ou movido' : `${size(x.total || x.received)}${x.total || x.received ? ' · ' : ''}${timeAgo(x.at)}`;
+    if (x.state === 'cancelled') return 'Cancelado';
+    return 'Falhou';
+  };
+  const ext = (name) => (/\.([a-z0-9]{1,4})$/i.exec(name || '')?.[1] || '').toUpperCase();
+  return html`
+    <div class="scrim clear" onMouseDown=${(e) => { if (e.target === e.currentTarget) A.closeOverlay(); }}
+      onKeyDown=${(e) => { if (e.key === 'Escape') A.closeOverlay(); }}>
+      <div class="dl-panel" role="dialog" aria-label="Downloads" tabindex="-1" ref=${(el) => el && !el.contains(document.activeElement) && el.focus()}>
+        <div class="dl-head">
+          <strong class="grow">Downloads</strong>
+          <button class="icon-btn" aria-label="Abrir a pasta Downloads" title="Abrir a pasta Downloads" onClick=${() => window.fluxo.openDownloadsFolder()}><${Icon} n="folder" s=${15} /></button>
+          ${list.some((x) => x.state !== 'progressing') && html`<button class="text-btn" onClick=${A.clearDownloads}>Limpar</button>`}
+        </div>
+        <div class="dl-list">
+          ${list.map((x) => {
+            const going = x.state === 'progressing';
+            const ok = x.state === 'completed' && !x.missing;
+            const pct = going && x.total > 0 ? (100 * x.received) / x.total : null;
+            return html`<div key=${x.id} class=${'dl-row' + (ok ? ' ok' : '') + (going ? ' going' : '') + (!going && !ok ? ' off' : '')}
+              title=${x.name + '\n' + (x.url || '')}
+              onClick=${() => ok && A.openDownload(x)}>
+              <span class="dl-ico">${ext(x.name) || html`<${Icon} n="download" s=${13} />`}</span>
+              <span class="grow dl-text">
+                <span class="ellipsis">${x.name}</span>
+                <span class="res-sub ellipsis">${status(x)}</span>
+                ${going && html`<span class=${'dl-bar' + (pct === null ? ' indet' : '')}><span style=${{ width: pct === null ? '30%' : pct + '%' }}></span></span>`}
+              </span>
+              ${going && html`<button class="row-x show" aria-label=${x.paused ? 'Continuar' : 'Pausar'} title=${x.paused ? 'Continuar' : 'Pausar'}
+                onClick=${(e) => { e.stopPropagation(); window.fluxo.downloadAction(x.id, x.paused ? 'resume' : 'pause'); }}><${Icon} n=${x.paused ? 'play' : 'pause'} s=${12} w=${2.2} /></button>`}
+              ${going && html`<button class="row-x show" aria-label="Cancelar download" title="Cancelar"
+                onClick=${(e) => { e.stopPropagation(); window.fluxo.downloadAction(x.id, 'cancel'); }}><${Icon} n="x" s=${12} w=${2.2} /></button>`}
+              ${ok && html`<button class="row-x" aria-label="Mostrar na pasta" title=${isMac ? 'Mostrar no Finder' : 'Mostrar na pasta'}
+                onClick=${(e) => { e.stopPropagation(); window.fluxo.showDownload(x.path); }}><${Icon} n="folder" s=${13} /></button>`}
+              ${!going && html`<button class="row-x" aria-label="Tirar da lista" title="Tirar da lista (o arquivo fica)"
+                onClick=${(e) => { e.stopPropagation(); A.removeDownload(x.id); }}><${Icon} n="x" s=${12} w=${2.2} /></button>`}
+            </div>`;
+          })}
+          ${!list.length && html`<div class="empty-note pad">Nada baixado ainda. Os arquivos vão direto para a pasta Downloads.</div>`}
+        </div>
+      </div>
     </div>`;
 }
 

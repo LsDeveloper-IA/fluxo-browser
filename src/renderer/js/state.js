@@ -7,7 +7,7 @@
 //    abas de "Hoje", splits e o que está à vista.
 //  - Split: até 4 abas lado a lado; aparece como uma entrada só na barra.
 //  - Arquivo: para onde vão as abas fechadas (⌘W) e as soltas há 12 h.
-import { uid, toUrl, titleOf } from './util.js';
+import { uid, toUrl, titleOf, hostOf } from './util.js';
 
 export const COLORS = [
   { id: 'anil', glow: '#9AA3F5', name: 'Anil', accent: '#4F5BD5', tint: '#E6E8F8', ink: '#232A66' },
@@ -37,7 +37,8 @@ export function themed(c) {
 
 export const MAX_PANES = 4;
 export const AUTO_ARCHIVE_MS = 12 * 60 * 60 * 1000;
-const HISTORY_LIMIT = 1500;
+const HISTORY_LIMIT = 3000;
+const DOWNLOADS_LIMIT = 100;
 const ARCHIVE_LIMIT = 1000;
 
 function freshState() {
@@ -59,6 +60,8 @@ function freshState() {
     splits: {},
     archive: [],
     history: {},
+    downloads: [],
+    zoom: {},
     current: s1,
     sidebarHidden: false,
     theme: 'claro',
@@ -73,6 +76,16 @@ function sanitize(s) {
   s.archive ||= [];
   s.history ||= {};
   s.profiles ||= {};
+  s.downloads = Array.isArray(s.downloads) ? s.downloads : [];
+  // Download que estava em andamento quando o app fechou foi interrompido.
+  for (const dl of s.downloads) if (dl.state === 'progressing') dl.state = 'interrupted';
+  s.zoom = s.zoom && typeof s.zoom === 'object' ? s.zoom : {};
+  // O tempo com o app fechado não conta para o arquivamento automático:
+  // fechar à noite e abrir de manhã traz tudo de volta como estava.
+  if (s.savedAt) {
+    const away = Date.now() - s.savedAt;
+    if (away > 0) for (const t of Object.values(s.tabs)) t.lastActive = Math.min(Date.now(), (t.lastActive || 0) + away);
+  }
   if (s.theme !== 'vidro') s.theme = 'claro';
   for (const sp of s.spaces) {
     if (!s.profiles[sp.profileId]) s.profiles[sp.profileId] = { id: sp.profileId, name: 'Perfil de ' + sp.name, favorites: [] };
@@ -105,7 +118,9 @@ function sanitize(s) {
 export const S = { data: freshState() };
 // Estado de execução: não vai para o disco.
 export const rt = {
-  overlay: null, // { type: 'search'|'archive'|'space'|'find', ... }
+  overlay: null, // { type: 'search'|'archive'|'history'|'downloads'|'space'|'find', ... }
+  findQuery: '', // última busca na página (⌘G repete)
+  dlUnseen: false, // download novo ainda não visto: pontinho no ícone
   loading: {}, // tabId -> bool
   nav: {}, // tabId -> { back, forward }
   slide: 0, // direção da animação ao trocar de Space
@@ -122,8 +137,16 @@ export function commit({ save = true } = {}) {
   listeners.forEach((fn) => fn());
   if (save) {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => window.fluxo?.saveState(S.data), 150);
+    saveTimer = setTimeout(() => saveNow(false), 150);
   }
+}
+
+// immediate: grava no disco na hora (ao fechar a janela, por exemplo).
+export function saveNow(immediate = true) {
+  clearTimeout(saveTimer);
+  S.data.savedAt = Date.now();
+  if (immediate) window.fluxo?.saveStateNow(S.data);
+  else window.fluxo?.saveState(S.data);
 }
 
 // Efeitos colaterais nas páginas, fornecidos por app.js.
@@ -135,7 +158,7 @@ export async function load() {
   const saved = await window.fluxo?.loadState();
   S.data = sanitize(saved);
   autoArchive();
-  commit({ save: !saved });
+  commit(); // grava já com a nova hora: abrir de novo não desconta o tempo duas vezes
 }
 
 // ---------- Leitura ----------
@@ -197,6 +220,78 @@ export function addHistory(tid, url, title) {
   if (list.length > HISTORY_LIMIT) list.length = HISTORY_LIMIT;
 }
 
+export function historyOf(sp = space()) {
+  return S.data.history[sp.profileId] || [];
+}
+
+export function removeHistory(url, sp = space()) {
+  const list = S.data.history[sp.profileId];
+  if (!list) return;
+  S.data.history[sp.profileId] = list.filter((h) => h.url !== url);
+  commit();
+}
+
+export function clearHistory(sp = space()) {
+  S.data.history[sp.profileId] = [];
+  showToast(`Histórico do perfil “${profileOf(sp).name}” apagado`);
+  commit();
+}
+
+// ---------- Downloads ----------
+export function upsertDownload(info) {
+  const list = S.data.downloads;
+  const i = list.findIndex((x) => x.id === info.id);
+  const prev = i >= 0 ? list[i] : null;
+  const dl = { ...(prev || {}), ...info };
+  if (i >= 0) list[i] = dl;
+  else {
+    list.unshift(dl);
+    if (list.length > DOWNLOADS_LIMIT) list.length = DOWNLOADS_LIMIT;
+  }
+  const finished = prev && prev.state === 'progressing' && dl.state !== 'progressing';
+  if (!prev) {
+    rt.dlUnseen = true;
+    if (S.data.sidebarHidden && !rt.peek) showToast(`Baixando “${dl.name}”`, { label: 'Ver', run: () => openOverlay({ type: 'downloads' }) });
+  }
+  if (finished && dl.state === 'completed') {
+    rt.dlUnseen = true;
+    showToast(`“${dl.name}” baixado`, { label: 'Abrir', run: () => openDownload(dl) });
+  }
+  if (finished && dl.state === 'interrupted') showToast(`O download de “${dl.name}” falhou`);
+  // Progresso não precisa ir para o disco; começo e fim, sim.
+  commit({ save: !prev || finished });
+}
+
+export async function openDownload(dl) {
+  const ok = await window.fluxo?.openDownload(dl.path);
+  if (!ok) { showToast('Arquivo não encontrado. Ele foi movido ou apagado?'); commit({ save: false }); }
+}
+
+export function removeDownload(id) {
+  S.data.downloads = S.data.downloads.filter((x) => x.id !== id || x.state === 'progressing');
+  commit();
+}
+
+export function clearDownloads() {
+  S.data.downloads = S.data.downloads.filter((x) => x.state === 'progressing');
+  commit();
+}
+
+// ---------- Zoom por site ----------
+// Cada site lembra o próprio zoom, em todos os Spaces e depois de reabrir o app.
+export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+export function zoomOf(url) {
+  const h = hostOf(url);
+  return (h && S.data.zoom[h]) || 1;
+}
+export function setZoom(url, factor) {
+  const h = hostOf(url);
+  if (!h) return;
+  if (Math.abs(factor - 1) < 0.001) delete S.data.zoom[h];
+  else S.data.zoom[h] = factor;
+  commit();
+}
+
 // Abre uma aba nova no Space atual e mostra.
 export function openTab(input, { spaceId = S.data.current, after = null, background = false } = {}) {
   const url = toUrl(input);
@@ -252,7 +347,7 @@ export function showItem(itemId) {
 }
 
 // ⌘W: arquiva. Aba fixada só volta ao endereço original e descarrega.
-export function archiveTab(tid, { toast = true } = {}) {
+export function archiveTab(tid, { toast = true, auto = false } = {}) {
   const t = S.data.tabs[tid];
   if (!t) return;
   const sp = space(t.spaceId);
@@ -267,10 +362,12 @@ export function archiveTab(tid, { toast = true } = {}) {
   }
   const g = splitOfTab(tid);
   const nextAfter = g ? null : nextView(sp, tid);
+  const index = sp.items.indexOf(g ? g.id : tid);
   if (g) removeFromSplit(g, tid, sp);
   sp.items = sp.items.filter((x) => x !== tid);
   if (!g && sp.view === tid) sp.view = nextAfter;
-  const entry = { id: uid('a'), url: t.url, title: titleOf(t), favicon: t.favicon, spaceId: sp.id, profileId: sp.profileId, at: Date.now() };
+  const entry = { id: uid('a'), url: t.url, title: titleOf(t), favicon: t.favicon, spaceId: sp.id, profileId: sp.profileId, at: Date.now(), index: Math.max(0, index) };
+  if (auto) entry.auto = true;
   S.data.archive.unshift(entry);
   if (S.data.archive.length > ARCHIVE_LIMIT) S.data.archive.length = ARCHIVE_LIMIT;
   delete S.data.tabs[tid];
@@ -328,16 +425,21 @@ export function restoreArchived(entryId, { intoSpace } = {}) {
   if (target !== S.data.current) setCurrentSpace(target);
   const t = makeTab(target, a.url, { title: a.title, favicon: a.favicon });
   const sp = space(target);
-  sp.items.unshift(t.id);
+  // Volta para o lugar de onde saiu na lista (se ainda faz sentido).
+  const at = target === a.spaceId && a.index ? Math.min(a.index, sp.items.length) : 0;
+  sp.items.splice(at, 0, t.id);
   sp.view = t.id;
   rt.overlay = null;
   commit();
   fx.focus(t.id);
 }
 
+// ⌘⇧T: reabre a última aba que você fechou (as arquivadas sozinhas por
+// tempo não entram na fila; essas ficam no arquivo).
 export function restoreLast() {
-  const a = S.data.archive[0];
+  const a = S.data.archive.find((x) => !x.auto);
   if (a) restoreArchived(a.id);
+  else { showToast('Nenhuma aba fechada para reabrir'); commit({ save: false }); }
 }
 
 export function togglePin(tid = focusedTabId()) {
@@ -654,7 +756,7 @@ export function autoArchive() {
         const t = S.data.tabs[tid];
         return t && !visible.has(tid) && now - (t.lastActive || 0) > AUTO_ARCHIVE_MS;
       });
-      if (stale && ids.length) ids.forEach((tid) => archiveTab(tid, { toast: false }));
+      if (stale && ids.length) ids.forEach((tid) => archiveTab(tid, { toast: false, auto: true }));
     }
   }
 }

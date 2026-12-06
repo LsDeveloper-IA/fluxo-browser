@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('fluxo', {
   platform: process.platform,
   loadState: () => ipcRenderer.invoke('state:load'),
   saveState: (data) => ipcRenderer.send('state:save', data),
+  saveStateNow: (data) => ipcRenderer.send('state:save-now', data),
+  downloadAction: (id, action) => ipcRenderer.send('download:action', id, action),
+  openDownload: (p) => ipcRenderer.invoke('download:open', p),
+  showDownload: (p) => ipcRenderer.invoke('download:show', p),
+  openDownloadsFolder: () => ipcRenderer.send('download:folder'),
+  downloadsExist: (paths) => ipcRenderer.invoke('download:exists', paths),
   popupMenu: (items) => ipcRenderer.invoke('menu:popup', items),
   setTheme: (theme) => ipcRenderer.send('win:theme', theme),
   setTrafficLights: (show) => ipcRenderer.send('win:lights', !!show),
@@ -22,4 +28,5 @@ contextBridge.exposeInMainWorld('fluxo', {
   onGuestFocus: on('guest-focus'),
   onOpenUrl: on('open-url'),
   onFullscreen: on('fullscreen'),
+  onDownload: on('download'),
 });
