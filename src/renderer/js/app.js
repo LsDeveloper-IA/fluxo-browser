@@ -179,7 +179,7 @@ window.fluxo.onUpdateState((st) => {
   A.rt.update = st;
   if (st.manual) {
     if (st.status === 'idle' && st.upToDate) A.showToast(`O Fluxo está atualizado (versão ${st.version})`);
-    else if (st.status === 'downloading' && st.progress === 0) A.showToast(`Baixando a versão ${st.version}…`);
+    else if (st.status === 'downloading' && (st.progress === 0 || st.nudge)) A.showToast(`Baixando a versão ${st.version}…${st.nudge && st.progress > 0 ? ` ${st.progress}%` : ''}`);
     else if (st.status === 'ready') A.showToast(`Versão ${st.version} pronta`, { label: 'Reiniciar', run: () => window.fluxo.restartToUpdate() });
     else if (st.status === 'error') A.showToast(`Não deu para atualizar: ${st.message}`, { label: 'Ver versões', run: () => window.fluxo.openReleases() });
     else if (st.status === 'unsupported') {
