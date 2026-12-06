@@ -923,6 +923,7 @@ function ExtensionsOverlay() {
               <span class="grow arch-text">
                 <span class="ellipsis">${e.name}</span>
                 <span class="res-sub ellipsis">versão ${e.version}${e.hasAction ? '' : ' · sem ícone na barra lateral'}</span>
+                ${e.warning && html`<span class="res-sub ext-warn" title=${e.warning}>Não compatível: ${e.warning}</span>`}
               </span>
               ${e.options && html`<button class="soft-btn" onClick=${() => open(e.options)}>Opções</button>`}
               <button class="soft-btn" onClick=${() => remove(e)}>Remover</button>

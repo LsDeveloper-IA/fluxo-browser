@@ -24,6 +24,27 @@ let quiet = 0; // > 0 enquanto o próprio Fluxo avisa a biblioteca de uma troca 
 const validId = (id) => typeof id === 'string' && /^[\w-]+$/.test(id);
 const dirOf = (profileId) => path.join(app.getPath('userData'), 'Extensions', profileId);
 
+// Mede o tamanho que o conteúdo do popup pede, como o Chrome faz: largura do
+// <body> (ou a largura natural do conteúdo, se o body ocupa a janela toda) e
+// altura do conteúdo, respeitando min-height da página.
+const MEASURE_POPUP = `(() => {
+  const d = document.documentElement, b = document.body;
+  if (!b) return null;
+  let w = b.getBoundingClientRect().width;
+  if (w >= innerWidth - 1) {
+    const old = d.style.width;
+    d.style.width = 'max-content';
+    w = d.getBoundingClientRect().width;
+    d.style.width = old;
+  }
+  const cs = getComputedStyle(b);
+  const h = Math.max(
+    b.getBoundingClientRect().bottom + (parseFloat(cs.marginBottom) || 0),
+    parseFloat(getComputedStyle(d).minHeight) || 0,
+  );
+  return { w: Math.ceil(w), h: Math.ceil(h) };
+})()`;
+
 function setup(options) {
   deps = { ...deps, ...options };
   // Os ícones das extensões (crx://) aparecem na interface, que usa a sessão padrão.
@@ -87,20 +108,29 @@ function ensure(profileId) {
   });
   ext.on('browser-action-popup-created', (popup) => {
     deps.send('ext-popup');
-    // O popup espera o Chromium informar o tamanho da página antes de aparecer.
-    // Se esse aviso não vier, mede a página e mostra assim mesmo.
-    popup.whenReady().then(() => setTimeout(async () => {
-      if (popup.isDestroyed() || !popup.hidden || !popup.browserWindow) return;
+    // O Chromium quase nunca avisa o tamanho da página do popup no Electron.
+    // O popup carrega escondido em 800x600 (o máximo do Chrome), para a página
+    // ver espaço de sobra; aqui medimos o conteúdo, ajustamos e mostramos.
+    // Repete algumas vezes porque muitas extensões montam a tela depois.
+    let last = '';
+    const fit = async () => {
+      if (popup.isDestroyed() || !popup.browserWindow || popup.lastPreferredSize) return;
       try {
-        const r = await popup.browserWindow.webContents.executeJavaScript(
-          '({ w: Math.ceil(document.documentElement.scrollWidth), h: Math.ceil(document.documentElement.scrollHeight) })',
-        );
-        if (popup.isDestroyed()) return;
-        popup.setSize({ width: r.w, height: r.h });
-        popup.updatePosition();
-        popup.show();
+        const r = await popup.browserWindow.webContents.executeJavaScript(MEASURE_POPUP);
+        if (popup.isDestroyed() || !r) return;
+        const key = r.w + 'x' + r.h;
+        if (key !== last) {
+          last = key;
+          popup.setSize({ width: r.w, height: r.h });
+          popup.updatePosition();
+        }
+        if (popup.hidden) popup.show();
       } catch { /* popup fechou */ }
-    }, 350));
+    };
+    popup.whenReady().then(() => {
+      if (!popup.hidden) return; // o Chromium já deu o tamanho
+      for (const t of [80, 400, 1000, 2000]) setTimeout(fit, t);
+    });
   });
   sessionToProfile.set(ses, profileId);
   p = { ses, ext, dir, ready: null };
@@ -117,7 +147,8 @@ function ensure(profileId) {
         defaultId: 0,
         cancelId: 1,
         message: `Adicionar “${name}” ao Fluxo?`,
-        detail: 'Ela fica só neste perfil. Os outros Spaces com perfis diferentes não a enxergam.',
+        detail: [incompatibility(manifest) && `Atenção: ${incompatibility(manifest)}`,
+          'Ela fica só neste perfil. Os outros Spaces com perfis diferentes não a enxergam.'].filter(Boolean).join('\n\n'),
       });
       if (response === 0) setTimeout(() => deps.send('ext-changed', profileId), 1500);
       return { action: response === 0 ? 'allow' : 'deny' };
@@ -216,6 +247,17 @@ function localized(ext, value) {
   return value;
 }
 
+// Recursos de extensão que o Electron não tem. Extensões que dependem deles
+// instalam, mas não funcionam (ex.: uBlock Origin Lite e outros bloqueadores
+// MV3 usam declarativeNetRequest). Avisamos em vez de deixar o popup em branco.
+function incompatibility(manifest) {
+  const perms = manifest?.permissions || [];
+  if (perms.some((x) => String(x).startsWith('declarativeNetRequest'))) {
+    return 'Usa um recurso de bloqueio (declarativeNetRequest) que o Fluxo ainda não tem, então pode não funcionar. Para anúncios, use o bloqueador embutido.';
+  }
+  return '';
+}
+
 async function list(profileId) {
   const p = ensure(profileId);
   if (!p) return [];
@@ -231,6 +273,7 @@ async function list(profileId) {
       hasAction: !!action,
       options: options ? `chrome-extension://${e.id}/${options.replace(/^\//, '')}` : '',
       mv: e.manifest.manifest_version,
+      warning: incompatibility(e.manifest),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }

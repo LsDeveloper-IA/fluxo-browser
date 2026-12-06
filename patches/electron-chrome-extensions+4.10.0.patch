@@ -1,8 +1,44 @@
 diff --git a/node_modules/electron-chrome-extensions/dist/cjs/index.js b/node_modules/electron-chrome-extensions/dist/cjs/index.js
-index a91ca8f..c988e67 100644
+index a91ca8f..542d542 100644
 --- a/node_modules/electron-chrome-extensions/dist/cjs/index.js
 +++ b/node_modules/electron-chrome-extensions/dist/cjs/index.js
-@@ -1849,14 +1849,29 @@ var NativeMessagingHost = class {
+@@ -173,6 +173,7 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+     this.updatePreferredSize = (event, size) => {
+       d("updatePreferredSize", size);
+       this.usingPreferredSize = true;
++      this.lastPreferredSize = size;
+       this.setSize(size);
+       this.updatePosition();
+       if (this.hidden) this.show();
+@@ -224,7 +225,12 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+     }
+     if (this.destroyed) return;
+     if (this.usingPreferredSize) {
+-      this.setSize({ width: _PopupView.BOUNDS.minWidth, height: _PopupView.BOUNDS.minHeight });
++      // Fluxo: manter o tamanho que a página já pediu. Encolher para 25x25 aqui
++      // fazia páginas que leem innerHeight (ex.: Bitwarden) se acharem minúsculas.
++      // Sem tamanho ainda: fica no máximo e escondido; o Fluxo mede a página e mostra.
++      this.setSize(this.lastPreferredSize || { width: _PopupView.BOUNDS.maxWidth, height: _PopupView.BOUNDS.maxHeight });
++      this.updatePosition();
++      if (this.hidden && this.lastPreferredSize) this.show();
+     } else {
+       this.setSize({ width: _PopupView.BOUNDS.maxWidth, height: _PopupView.BOUNDS.maxHeight });
+       await new Promise((resolve) => setTimeout(resolve, 100));
+@@ -1798,7 +1804,12 @@ async function getConfigSearchPaths(application) {
+           "Google/Chrome/NativeMessagingHosts",
+           appJson
+         ),
+-        path2.join(import_electron6.app.getPath("userData"), "NativeMessagingHosts", appJson)
++        path2.join(import_electron6.app.getPath("userData"), "NativeMessagingHosts", appJson),
++        // Fluxo: muitos programas (Bitwarden, 1Password...) só registram o
++        // auxiliar nas pastas dos navegadores que conhecem.
++        ...["Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge", "Arc/User Data", "Dia/User Data", "Vivaldi"].map(
++          (dir) => path2.join(os.homedir(), "Library", "Application Support", dir, "NativeMessagingHosts", appJson)
++        ),
+       ];
+       break;
+     case "linux":
+@@ -1849,14 +1860,29 @@ var NativeMessagingHost = class {
      this.receiveExtensionMessage = (_event, message) => {
        this.send(message);
      };
@@ -39,7 +75,7 @@ index a91ca8f..c988e67 100644
        }
      };
      this.keepAlive = keepAlive;
-@@ -1869,13 +1884,23 @@ var NativeMessagingHost = class {
+@@ -1869,13 +1895,23 @@ var NativeMessagingHost = class {
    }
    destroy() {
      this.connected = false;
@@ -65,7 +101,7 @@ index a91ca8f..c988e67 100644
      }
      this.sender = void 0;
    }
-@@ -1907,6 +1932,10 @@ var NativeMessagingHost = class {
+@@ -1907,6 +1943,10 @@ var NativeMessagingHost = class {
      this.process = (0, import_node_child_process.spawn)(config.path, [extensionUrl], {
        shell: false
      });
@@ -76,7 +112,7 @@ index a91ca8f..c988e67 100644
      this.process.stdout.on("data", this.receive);
      this.process.stderr.on("data", (data) => {
        d7("stderr: %s", data.toString());
-@@ -1934,16 +1963,29 @@ var NativeMessagingHost = class {
+@@ -1934,16 +1974,29 @@ var NativeMessagingHost = class {
        d7("send: pending");
        return;
      }
@@ -111,10 +147,46 @@ index a91ca8f..c988e67 100644
    }
  };
 diff --git a/node_modules/electron-chrome-extensions/dist/esm/index.mjs b/node_modules/electron-chrome-extensions/dist/esm/index.mjs
-index 4392922..1c7654c 100644
+index 4392922..81a0b6b 100644
 --- a/node_modules/electron-chrome-extensions/dist/esm/index.mjs
 +++ b/node_modules/electron-chrome-extensions/dist/esm/index.mjs
-@@ -1812,14 +1812,29 @@ var NativeMessagingHost = class {
+@@ -136,6 +136,7 @@ var _PopupView = class _PopupView extends EventEmitter {
+     this.updatePreferredSize = (event, size) => {
+       d("updatePreferredSize", size);
+       this.usingPreferredSize = true;
++      this.lastPreferredSize = size;
+       this.setSize(size);
+       this.updatePosition();
+       if (this.hidden) this.show();
+@@ -187,7 +188,12 @@ var _PopupView = class _PopupView extends EventEmitter {
+     }
+     if (this.destroyed) return;
+     if (this.usingPreferredSize) {
+-      this.setSize({ width: _PopupView.BOUNDS.minWidth, height: _PopupView.BOUNDS.minHeight });
++      // Fluxo: manter o tamanho que a página já pediu. Encolher para 25x25 aqui
++      // fazia páginas que leem innerHeight (ex.: Bitwarden) se acharem minúsculas.
++      // Sem tamanho ainda: fica no máximo e escondido; o Fluxo mede a página e mostra.
++      this.setSize(this.lastPreferredSize || { width: _PopupView.BOUNDS.maxWidth, height: _PopupView.BOUNDS.maxHeight });
++      this.updatePosition();
++      if (this.hidden && this.lastPreferredSize) this.show();
+     } else {
+       this.setSize({ width: _PopupView.BOUNDS.maxWidth, height: _PopupView.BOUNDS.maxHeight });
+       await new Promise((resolve) => setTimeout(resolve, 100));
+@@ -1761,7 +1767,12 @@ async function getConfigSearchPaths(application) {
+           "Google/Chrome/NativeMessagingHosts",
+           appJson
+         ),
+-        path2.join(app2.getPath("userData"), "NativeMessagingHosts", appJson)
++        path2.join(app2.getPath("userData"), "NativeMessagingHosts", appJson),
++        // Fluxo: muitos programas (Bitwarden, 1Password...) só registram o
++        // auxiliar nas pastas dos navegadores que conhecem.
++        ...["Chromium", "BraveSoftware/Brave-Browser", "Microsoft Edge", "Arc/User Data", "Dia/User Data", "Vivaldi"].map(
++          (dir) => path2.join(os.homedir(), "Library", "Application Support", dir, "NativeMessagingHosts", appJson)
++        ),
+       ];
+       break;
+     case "linux":
+@@ -1812,14 +1823,29 @@ var NativeMessagingHost = class {
      this.receiveExtensionMessage = (_event, message) => {
        this.send(message);
      };
@@ -151,7 +223,7 @@ index 4392922..1c7654c 100644
        }
      };
      this.keepAlive = keepAlive;
-@@ -1832,13 +1847,23 @@ var NativeMessagingHost = class {
+@@ -1832,13 +1858,23 @@ var NativeMessagingHost = class {
    }
    destroy() {
      this.connected = false;
@@ -177,7 +249,7 @@ index 4392922..1c7654c 100644
      }
      this.sender = void 0;
    }
-@@ -1870,6 +1895,10 @@ var NativeMessagingHost = class {
+@@ -1870,6 +1906,10 @@ var NativeMessagingHost = class {
      this.process = spawn2(config.path, [extensionUrl], {
        shell: false
      });
@@ -188,7 +260,7 @@ index 4392922..1c7654c 100644
      this.process.stdout.on("data", this.receive);
      this.process.stderr.on("data", (data) => {
        d7("stderr: %s", data.toString());
-@@ -1897,16 +1926,29 @@ var NativeMessagingHost = class {
+@@ -1897,16 +1937,29 @@ var NativeMessagingHost = class {
        d7("send: pending");
        return;
      }
