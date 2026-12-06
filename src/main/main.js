@@ -2,11 +2,14 @@
 // Cria a janela, o menu com os atalhos, cuida das páginas (webviews) e
 // guarda o estado em disco. Toda a interface vive no renderer.
 const {
-  app, BrowserWindow, Menu, ipcMain, webContents, session, clipboard, shell, nativeTheme, screen,
+  app, BrowserWindow, Menu, MenuItem, ipcMain, webContents, session, clipboard, shell, nativeTheme,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Store } = require('./store');
+const extensions = require('./extensions');
+const adblock = require('./adblock');
+const importer = require('./importer');
 
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
@@ -361,6 +364,9 @@ function createWindow() {
       webviewTag: true,
       contextIsolation: true,
       nodeIntegration: false,
+      // A interface é local e confiável; sem sandbox o preload pode carregar
+      // o elemento dos ícones de extensões (<browser-action-list>).
+      sandbox: false,
       spellcheck: true,
     },
   });
@@ -383,15 +389,8 @@ function createWindow() {
     prefs.contextIsolation = true;
     prefs.sandbox = true;
     if (!params.partition || !params.partition.startsWith(PARTITION_PREFIX)) { event.preventDefault(); return; }
-    const m = TAB_SRC.exec(params.src || '');
-    let restore = null;
-    if (m) {
-      const [, tid, r, url] = m;
-      let target = '';
-      try { target = decodeURIComponent(url); } catch { /* endereço inválido */ }
-      if (r === '1' && navData[tid]) { restore = navData[tid]; params.src = ''; } else params.src = target || 'about:blank';
-      attachQueue.push({ tid, restore });
-    } else attachQueue.push(null);
+    // Liga as extensões do perfil antes da primeira página dele carregar.
+    extensions.ensure(params.partition.slice(PARTITION_PREFIX.length));
     if (params.src && /^(file|javascript):/i.test(params.src)) params.src = 'about:blank';
   });
   // Chega na mesma ordem do will-attach-webview: liga a página à aba e, se
@@ -418,6 +417,7 @@ function createWindow() {
 // ---------- Páginas (webviews) ----------
 app.on('web-contents-created', (_e, contents) => {
   if (contents.getType() !== 'webview') return;
+  extensions.trackTab(contents);
 
   contents.on('before-input-event', (event, input) => {
     const s = matchShortcut(input);
@@ -480,7 +480,13 @@ app.on('web-contents-created', (_e, contents) => {
       { type: 'separator' },
       { label: 'Inspecionar', click: () => contents.inspectElement(params.x, params.y) },
     );
-    Menu.buildFromTemplate(items).popup({ window: win });
+    const menu = Menu.buildFromTemplate(items);
+    const extItems = extensions.contextMenuItems(contents, params);
+    if (extItems.length) {
+      menu.insert(0, new MenuItem({ type: 'separator' }));
+      extItems.slice().reverse().forEach((it) => menu.insert(0, it));
+    }
+    menu.popup({ window: win });
   });
 });
 
@@ -631,8 +637,36 @@ ipcMain.handle('profile:clear', async (_e, profileId) => {
   const s = session.fromPartition(PARTITION_PREFIX + profileId);
   await s.clearStorageData();
   await s.clearCache();
+  await extensions.dropProfile(profileId);
   return true;
 });
+
+// ---------- Extensões, bloqueador e importação ----------
+const okProfile = (id) => typeof id === 'string' && /^[\w-]+$/.test(id);
+// A interface informa os perfis ao abrir: as extensões de todos já carregam.
+// Responde quando as extensões já carregaram, para as páginas abrirem depois.
+ipcMain.handle('ext:profiles', async (_e, list) => {
+  const ids = [];
+  for (const p of Array.isArray(list) ? list : []) {
+    if (!okProfile(p?.id)) continue;
+    const ctx = extensions.ensure(p.id);
+    if (ctx) { adblock.setEnabled(ctx.ses, p.adblock !== false); ids.push(p.id); }
+  }
+  await Promise.all(ids.map((id) => extensions.whenReady(id)));
+  return true;
+});
+ipcMain.handle('ext:list', (_e, profileId) => (okProfile(profileId) ? extensions.list(profileId) : []));
+ipcMain.handle('ext:install-folder', (_e, profileId) => (okProfile(profileId) ? extensions.installFolder(profileId) : { ok: false }));
+ipcMain.handle('ext:remove', (_e, profileId, id) => (okProfile(profileId) ? extensions.remove(profileId, String(id)) : false));
+ipcMain.on('ext:active', (_e, wcId) => extensions.setActive(Number(wcId)));
+ipcMain.on('ext:answer', (_e, reqId, res) => extensions.answer(reqId, res));
+ipcMain.handle('adblock:set', async (_e, profileId, on) => {
+  if (!okProfile(profileId)) return false;
+  const ctx = extensions.ensure(profileId);
+  return ctx ? adblock.setEnabled(ctx.ses, !!on) : false;
+});
+ipcMain.handle('import:sources', () => importer.sources());
+ipcMain.handle('import:run', (_e, opts) => importer.run(opts || {}, { extensions, partitionPrefix: PARTITION_PREFIX }));
 
 ipcMain.handle('app:info', () => ({ platform: process.platform, version: app.getVersion(), partitionPrefix: PARTITION_PREFIX }));
 
@@ -647,7 +681,7 @@ ipcMain.on('browser:make-default', () => makeDefaultBrowser());
 
 // ---------- Ciclo de vida ----------
 app.whenReady().then(() => {
-  if (!gotLock) return;
+  extensions.setup({ getWindow: () => win, send: (ch, arg) => { if (win && !win.isDestroyed()) win.webContents.send(ch, arg); } });
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!win) createWindow(); });

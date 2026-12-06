@@ -55,7 +55,7 @@ export class WebviewLayer {
     wv.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes');
     wv.setAttribute('src', this.srcFor(tab.id, tab.url, this.restorable.delete(tab.id)));
     wrap.appendChild(wv);
-    v = { wrap, wv, wcId: null, ready: false, zoom: 1 };
+    v = { wrap, wv, wcId: null, ready: false, zoom: 0, waiters: [] };
     this.views.set(tab.id, v);
     this.bind(tab.id, v);
     this.root.appendChild(wrap);
@@ -69,10 +69,17 @@ export class WebviewLayer {
       if (!v.ready) return;
       ev.nav(tid, { back: wv.canGoBack(), forward: wv.canGoForward() });
     };
+    const attached = () => {
+      if (v.wcId) return;
+      try { v.wcId = wv.getWebContentsId(); } catch { return; }
+      v.waiters.splice(0).forEach((fn) => fn(v.wcId));
+      ev.attached?.(tid, v.wcId);
+    };
+    wv.addEventListener('did-attach', attached);
     wv.addEventListener('dom-ready', () => {
+      attached();
       if (!v.ready) {
         v.ready = true;
-        v.wcId = wv.getWebContentsId();
         ev.ready(tid, v.wcId);
       }
       this.applyZoom(tid);
@@ -87,6 +94,14 @@ export class WebviewLayer {
     wv.addEventListener('did-fail-load', (e) => { if (e.isMainFrame && e.errorCode !== -3) ev.loading(tid, false); });
     wv.addEventListener('found-in-page', (e) => ev.found(tid, e.result));
     wv.addEventListener('focus', () => ev.focus(tid));
+  }
+
+  // Espera a página existir de verdade (ter um id) — usado pelas extensões.
+  whenAttached(tid) {
+    const v = this.views.get(tid);
+    if (!v) return Promise.resolve(null);
+    if (v.wcId) return Promise.resolve(v.wcId);
+    return new Promise((resolve) => v.waiters.push(resolve));
   }
 
   destroy(tid) {

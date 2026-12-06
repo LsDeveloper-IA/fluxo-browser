@@ -9,7 +9,8 @@ import { hostOf } from './util.js';
 const pagesRoot = document.getElementById('pages');
 
 const layer = new WebviewLayer(pagesRoot, {
-  ready: () => {},
+  ready: () => syncActiveTab(),
+  attached: () => syncActiveTab(),
   title: (tid, title) => {
     A.updateTab(tid, { title });
     const t = A.tab(tid);
@@ -36,11 +37,13 @@ const layer = new WebviewLayer(pagesRoot, {
   focus: (tid) => onGuestFocus(tid),
 });
 
-layer.zoomFor = (url) => A.zoomOf(url);
-
+// Páginas de um perfil só nascem depois que as extensões dele carregaram
+// (no máximo ~2,5 s na abertura); assim o gerenciador de senhas já age nelas.
+const profileReady = new Set();
 layer.ensureFor = (tid) => {
   const t = A.tab(tid);
   if (!t || !A.space(t.spaceId)) return null;
+  if (!profileReady.has(A.space(t.spaceId).profileId)) return null;
   return layer.ensure(t, A.partitionOf(t.spaceId));
 };
 
@@ -167,6 +170,58 @@ window.fluxo.onDownload((info) => A.upsertDownload(info));
 // Fechar a janela grava o estado na hora (sem esperar o intervalo).
 window.addEventListener('beforeunload', () => A.saveNow(true));
 
+// ---------- Extensões ----------
+// Avisa o processo principal qual página está em foco: é nela que o popup da
+// extensão age (ex.: o Bitwarden preenche o login da aba à vista).
+let lastActiveWc = null;
+function syncActiveTab() {
+  const tid = A.focusedTabId();
+  const wcId = tid ? layer.views.get(tid)?.wcId : null;
+  if (wcId !== A.rt.activeWc) { A.rt.activeWc = wcId; A.commit({ save: false }); }
+  if (wcId && wcId !== lastActiveWc) { lastActiveWc = wcId; window.fluxo.extActive(wcId); }
+}
+A.subscribe(() => queueMicrotask(syncActiveTab));
+
+// Perfis novos (Space novo) ligam as extensões e o bloqueador na hora.
+const knownProfiles = new Set();
+function syncProfiles() {
+  const fresh = Object.values(A.d().profiles).filter((p) => !knownProfiles.has(p.id));
+  if (!fresh.length) return;
+  fresh.forEach((p) => knownProfiles.add(p.id));
+  window.fluxo.extProfiles(fresh.map((p) => ({ id: p.id, adblock: p.adblock !== false })))
+    .catch(() => {})
+    .then(() => {
+      fresh.forEach((p) => profileReady.add(p.id));
+      layer.sync();
+      const ft = A.focusedTabId();
+      if (ft && !A.rt.overlay && document.activeElement?.id !== 'iq') A.fx.focus(ft);
+    });
+  fresh.forEach((p) => A.refreshExtensions(p.id));
+}
+A.subscribe(syncProfiles);
+
+// Uma extensão pediu para abrir, mostrar ou fechar uma aba.
+window.fluxo.onExtRequest(async (req) => {
+  if (req.kind === 'create-tab') {
+    const D = A.d();
+    const sp = A.space().profileId === req.profileId ? A.space() : D.spaces.find((x) => x.profileId === req.profileId);
+    if (!sp) { window.fluxo.extAnswer(req.reqId, null); return; }
+    const t = A.openTab(req.url || 'about:blank', { spaceId: sp.id, background: !req.active || sp.id !== D.current });
+    if (!t) { window.fluxo.extAnswer(req.reqId, null); return; }
+    layer.ensureFor(t.id);
+    const wcId = await layer.whenAttached(t.id);
+    window.fluxo.extAnswer(req.reqId, { wcId });
+    if (req.active && sp.id !== D.current) A.revealTab(t.id);
+  } else if (req.kind === 'select-tab') {
+    const tid = layer.tabByWcId(req.wcId);
+    if (tid) A.revealTab(tid);
+  } else if (req.kind === 'remove-tab') {
+    const tid = layer.tabByWcId(req.wcId);
+    if (tid) A.archiveTab(tid, { toast: false });
+  }
+});
+window.fluxo.onExtChanged((pid) => A.refreshExtensions(pid));
+
 // Reposiciona as páginas quando a janela muda de tamanho.
 new ResizeObserver(() => layer.sync()).observe(document.body);
 
@@ -175,9 +230,7 @@ new ResizeObserver(() => layer.sync()).observe(document.body);
 setInterval(() => { A.autoArchive(); A.saveNow(false); }, 5 * 60 * 1000);
 
 await A.load();
-// Abas que vieram do disco voltam com Voltar/Avançar e rolagem.
-for (const tid of Object.keys(A.d().tabs)) layer.restorable.add(tid);
-checkDownloads();
+syncProfiles();
 if (!A.space().view) A.rt.inlineFocus++;
 render(html`<${App} layer=${layer} />`, document.getElementById('root'));
 const firstTab = A.focusedTabId();

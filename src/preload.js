@@ -1,6 +1,13 @@
 // Ponte mínima e segura entre a interface (renderer) e o processo principal.
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Define o elemento <browser-action-list> (ícones e popups das extensões).
+try {
+  require('electron-chrome-extensions/browser-action').injectBrowserAction();
+} catch (err) {
+  console.warn('[fluxo] ícones de extensões indisponíveis:', err);
+}
+
 const on = (channel) => (fn) => {
   const handler = (_e, ...args) => fn(...args);
   ipcRenderer.on(channel, handler);
@@ -24,10 +31,19 @@ contextBridge.exposeInMainWorld('fluxo', {
   copyText: (text) => ipcRenderer.send('clipboard:write', text),
   clearProfile: (id) => ipcRenderer.invoke('profile:clear', id),
   info: () => ipcRenderer.invoke('app:info'),
-  uiReady: () => ipcRenderer.send('ui:ready'),
-  isDefaultBrowser: () => ipcRenderer.invoke('browser:is-default'),
-  makeDefaultBrowser: () => ipcRenderer.send('browser:make-default'),
-  onExternalUrl: on('external-url'),
+  // Extensões, bloqueador e importação
+  extProfiles: (list) => ipcRenderer.invoke('ext:profiles', list),
+  extList: (profileId) => ipcRenderer.invoke('ext:list', profileId),
+  extInstallFolder: (profileId) => ipcRenderer.invoke('ext:install-folder', profileId),
+  extRemove: (profileId, id) => ipcRenderer.invoke('ext:remove', profileId, id),
+  extActive: (wcId) => ipcRenderer.send('ext:active', wcId),
+  extAnswer: (reqId, res) => ipcRenderer.send('ext:answer', reqId, res),
+  setAdblock: (profileId, on) => ipcRenderer.invoke('adblock:set', profileId, on),
+  importSources: () => ipcRenderer.invoke('import:sources'),
+  importRun: (opts) => ipcRenderer.invoke('import:run', opts),
+  onExtRequest: on('ext-request'),
+  onExtChanged: on('ext-changed'),
+  onExtPopup: on('ext-popup'),
   onCommand: on('cmd'),
   onGuestFocus: on('guest-focus'),
   onOpenUrl: on('open-url'),

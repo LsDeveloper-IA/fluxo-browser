@@ -114,28 +114,34 @@ janela/instância do Fluxo por vez.
   digitando "tema". Só muda a interface do Fluxo; a página do site fica igual.
 - **⌘S** esconde a barra lateral; encoste o mouse na borda esquerda para ela
   aparecer flutuando.
-- **Sessão salva**: ao fechar e abrir o app, tudo volta como estava: Spaces,
-  fixadas, Hoje, splits, a aba à vista, o tamanho e a posição da janela e, em
-  cada aba, o Voltar/Avançar e a rolagem da página. O tempo com o app fechado
-  não conta para o arquivamento automático de 12 h. Se o arquivo de estado
-  corromper, o Fluxo usa a cópia de segurança da última abertura.
-- **Downloads**: vão direto para a pasta Downloads (nome repetido ganha
-  " (1)"). O ícone de download aparece no rodapé da barra com um anel de
-  progresso; o painel (⌘⇧J) abre o arquivo, mostra na pasta, pausa e cancela.
-  O progresso também aparece no ícone do app no Dock/barra de tarefas.
-  Botão direito num link: "Baixar link"; numa imagem: "Salvar imagem".
-- **Histórico** (⌘Y): pesquisável, agrupado por dia, por perfil. Enter abre
-  numa aba nova, ⇧Enter abre ao lado. Apaga um item ou tudo. No ⌘K, as buscas
-  mostram o histórico e "Ver todo o histórico com…".
-- **Buscar na página** (⌘F): contador "3 de 12", ⌘G / ⌘⇧G andam entre os
-  resultados mesmo com o foco na página, e a última busca fica lembrada.
-- **Zoom por site**: ⌘+ / ⌘- / ⌘0 valem para o site inteiro, em todos os
-  Spaces, e ficam salvos. Com zoom diferente de 100%, o endereço na barra
-  lateral mostra a porcentagem (clique para voltar a 100%).
-- **Reabrir aba fechada** (⌘⇧T): volta a última aba que você fechou, no mesmo
-  Space e na mesma posição da lista.
-- Voltar/avançar, menu de contexto nas páginas, pop-ups de login (OAuth) e
-  links que abrem em nova aba.
+- Buscar na página, zoom, voltar/avançar, menu de contexto nas páginas,
+  pop-ups de login (OAuth) e links que abrem em nova aba.
+- **Extensões do Chrome, por perfil**: instale pela Chrome Web Store (o botão
+  "Usar no Chrome" funciona), de uma pasta ou trazendo do Dia/Chrome. Cada
+  perfil tem as suas: o que você instala no Trabalho não aparece no Pessoal.
+  Os ícones ficam logo abaixo do endereço, na barra lateral; clique abre o
+  popup, clique direito mostra as opções. Lista e remoção pelo ⌘K →
+  "Extensões deste perfil".
+- **Bloqueador de anúncios embutido**, ligado por padrão e por perfil (⌘K →
+  "bloqueador"). Usa o mecanismo do Ghostery com as listas do uBlock.
+- **Importar do Dia, Arc, Chrome, Brave ou Edge** (⌘K → "importar"):
+  favoritos (aparecem na pesquisa), histórico, sessões dos sites (cookies,
+  para continuar logado; no Mac pede a senha do Keychain) e extensões, para o
+  perfil que você escolher.
+
+### Limites das extensões no Electron
+
+- O uBlock Origin não roda: a versão clássica saiu da Chrome Web Store e a
+  "Lite" depende de uma API que o Electron não tem. Por isso o bloqueador é
+  embutido.
+- Com o bloqueador ligado num perfil, extensões que usam `chrome.webRequest`
+  nesse perfil não recebem esses eventos (o Electron aceita um só ouvinte).
+- Atalhos de teclado das extensões (`chrome.commands`) ainda não funcionam.
+- Senhas salvas não são importadas: o Fluxo não guarda senhas. Exporte do
+  navegador antigo para o Bitwarden ou o 1Password e use a extensão.
+- A integração com o app de desktop do 1Password (desbloqueio com Touch ID)
+  depende de "native messaging", que o Electron não oferece; o login direto na
+  extensão funciona.
 
 ## Atalhos
 
@@ -167,7 +173,10 @@ No Windows, troque ⌘ por Ctrl.
 
 ```
 src/main/main.js        janela, menu e atalhos, segurança das páginas, IPC
-src/main/store.js       estado salvo em JSON (escrita atômica + cópia de segurança)
+src/main/store.js       estado salvo em JSON (escrita atômica)
+src/main/extensions.js  extensões por perfil (Web Store, pasta, popups, abas)
+src/main/adblock.js     bloqueador de anúncios por perfil
+src/main/importer.js    importação do Dia, Arc, Chrome, Brave e Edge
 src/preload.js          ponte segura entre interface e processo principal
 src/renderer/index.html
 src/renderer/styles.css visual e animações
@@ -202,5 +211,5 @@ Decisões técnicas:
 
 - Regras de links (escolher o Space certo para cada link de outro app).
 - Redimensionar painéis do split arrastando.
-- Extensões do Chrome, importação de favoritos.
+- Downloads com painel próprio.
 - Empacotar instaladores (.dmg e .exe) com assinatura.

@@ -49,8 +49,8 @@ function freshState() {
   return {
     v: 1,
     profiles: {
-      [p1]: { id: p1, name: 'Perfil de Pessoal', favorites: [] },
-      [p2]: { id: p2, name: 'Perfil de Trabalho', favorites: [] },
+      [p1]: { id: p1, name: 'Perfil de Pessoal', favorites: [], bookmarks: [], adblock: true },
+      [p2]: { id: p2, name: 'Perfil de Trabalho', favorites: [], bookmarks: [], adblock: true },
     },
     spaces: [
       { id: s1, name: 'Pessoal', color: 'anil', profileId: p1, pinned: [], items: [], view: null },
@@ -87,8 +87,13 @@ function sanitize(s) {
     if (away > 0) for (const t of Object.values(s.tabs)) t.lastActive = Math.min(Date.now(), (t.lastActive || 0) + away);
   }
   if (s.theme !== 'vidro') s.theme = 'claro';
+  for (const p of Object.values(s.profiles)) {
+    p.favorites ||= [];
+    p.bookmarks ||= [];
+    if (p.adblock !== false) p.adblock = true;
+  }
   for (const sp of s.spaces) {
-    if (!s.profiles[sp.profileId]) s.profiles[sp.profileId] = { id: sp.profileId, name: 'Perfil de ' + sp.name, favorites: [] };
+    if (!s.profiles[sp.profileId]) s.profiles[sp.profileId] = { id: sp.profileId, name: 'Perfil de ' + sp.name, favorites: [], bookmarks: [], adblock: true };
     sp.pinned = (sp.pinned || []).filter((id) => s.tabs[id]);
     sp.items = (sp.items || []).filter((id) => s.tabs[id] || s.splits[id]);
   }
@@ -128,6 +133,7 @@ export const rt = {
   fullscreen: false,
   peek: false,
   inlineFocus: 0, // muda para pedir foco na barra da tela inicial do Space
+  ext: {}, // profileId -> lista de extensões instaladas (vem do processo principal)
 };
 
 const listeners = new Set();
@@ -685,7 +691,7 @@ export function createSpace({ name, color, profile }) {
   let pid = profile;
   if (!pid || pid === 'new' || !S.data.profiles[pid]) {
     pid = uid('p');
-    S.data.profiles[pid] = { id: pid, name: 'Perfil de ' + nm, favorites: [] };
+    S.data.profiles[pid] = { id: pid, name: 'Perfil de ' + nm, favorites: [], bookmarks: [], adblock: true };
   }
   const sp = { id: uid('sp'), name: nm, color: color || COLORS[S.data.spaces.length % COLORS.length].id, profileId: pid, pinned: [], items: [], view: null };
   S.data.spaces.push(sp);
@@ -787,4 +793,65 @@ export function showToast(text, action = null) {
   rt.toast = { text, action, id: Date.now() };
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { rt.toast = null; commit({ save: false }); }, action ? 5000 : 2600);
+}
+
+// ---------- Extensões, bloqueador e importação ----------
+export async function refreshExtensions(pid = profileOf().id) {
+  if (!window.fluxo?.extList) return;
+  rt.ext[pid] = await window.fluxo.extList(pid);
+  commit({ save: false });
+}
+
+export async function setAdblock(pid, on) {
+  const prof = S.data.profiles[pid];
+  if (!prof) return;
+  prof.adblock = !!on;
+  commit();
+  const ok = await window.fluxo?.setAdblock(pid, !!on);
+  if (on && ok === false) showToast('Não deu para baixar as listas do bloqueador agora. Ele tenta de novo ao abrir o Fluxo.');
+  else showToast(on ? `Bloqueador ligado no perfil “${prof.name}”. Recarregue a página para ver.` : `Bloqueador desligado no perfil “${prof.name}”`);
+}
+
+// Junta o que veio de outro navegador ao perfil, sem duplicar.
+export function mergeImport(pid, res) {
+  const prof = S.data.profiles[pid];
+  if (!prof) return {};
+  const out = {};
+  if (res.bookmarks?.length) {
+    const have = new Set([...prof.bookmarks.map((b) => b.url), ...prof.favorites.map((f) => f.url)]);
+    let n = 0;
+    for (const b of res.bookmarks) {
+      if (have.has(b.url)) continue;
+      have.add(b.url);
+      prof.bookmarks.push({ id: uid('b'), url: b.url, title: b.title, folder: b.folder || '', from: res.browser });
+      n++;
+    }
+    if (prof.bookmarks.length > 5000) prof.bookmarks.length = 5000;
+    out.bookmarks = n;
+  }
+  if (res.history?.length) {
+    const list = (S.data.history[pid] ||= []);
+    const byUrl = new Map(list.map((h) => [h.url, h]));
+    let n = 0;
+    for (const h of res.history) {
+      const prev = byUrl.get(h.url);
+      if (prev) { prev.n = (prev.n || 0) + (h.n || 0); prev.at = Math.max(prev.at || 0, h.at || 0); prev.title ||= h.title; continue; }
+      const entry = { url: h.url, title: h.title, at: h.at, n: h.n || 1 };
+      list.push(entry);
+      byUrl.set(h.url, entry);
+      n++;
+    }
+    list.sort((a, b) => (b.at || 0) - (a.at || 0));
+    if (list.length > HISTORY_LIMIT) list.length = HISTORY_LIMIT;
+    out.history = n;
+  }
+  commit();
+  return out;
+}
+
+export function removeBookmark(pid, bid) {
+  const prof = S.data.profiles[pid];
+  if (!prof) return;
+  prof.bookmarks = prof.bookmarks.filter((b) => b.id !== bid);
+  commit();
 }

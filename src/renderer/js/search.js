@@ -31,12 +31,22 @@ export function commands() {
     { label: A.d().sidebarHidden ? 'Mostrar barra lateral' : 'Esconder barra lateral', key: MOD + 'S', run: () => A.toggleSidebar() },
     ...A.d().spaces.map((x, i) => ({ label: 'Ir para o Space ' + x.name, key: i < 9 ? MOD + (i + 1) : '', hide: x.id === sp.id, kind: 'Space', run: () => A.goSpace(x.id) })),
     ...A.THEMES.map((th) => ({ label: 'Tema: ' + th.name, kind: 'Tema', hide: A.theme() === th.id, run: () => A.setTheme(th.id) })),
+    { label: 'Extensões deste perfil…', run: () => A.openOverlay({ type: 'extensions' }) },
+    { label: 'Adicionar extensão da Chrome Web Store', run: () => openWebStore() },
+    { label: 'Importar do Dia, Arc ou Chrome…', run: () => A.openOverlay({ type: 'import' }) },
+    { label: A.profileOf(sp).adblock ? 'Desligar bloqueador de anúncios neste perfil' : 'Ligar bloqueador de anúncios neste perfil', run: () => A.setAdblock(sp.profileId, !A.profileOf(sp).adblock) },
     { label: 'Novo Space', run: () => A.openOverlay({ type: 'space', mode: 'new' }) },
     { label: 'Tornar o Fluxo o navegador padrão', run: () => window.fluxo.makeDefaultBrowser() },
     { label: `Editar Space “${sp.name}”`, run: () => A.openOverlay({ type: 'space', mode: 'edit', id: sp.id }) },
     { label: 'Ferramentas do desenvolvedor da página', key: MOD + ALT + 'I', hide: !t, run: () => window.__fluxoDevtools?.(tid) },
   ];
   return list.filter((c) => !c.hide).map((c) => ({ kind: c.kind || 'Comando', ...c, close: true }));
+}
+
+export const WEB_STORE_URL = 'https://chromewebstore.google.com/';
+export function openWebStore() {
+  const t = A.openTab(WEB_STORE_URL);
+  if (t) window.__fluxoFocus?.(t.id);
 }
 
 export function paneSearch() {
@@ -87,6 +97,10 @@ export function suggestions(mode, query) {
   for (const f of prof.favorites.filter((f) => matches(q, f.title, f.url)).slice(0, 2)) {
     seen.add(f.url);
     out.push({ kind: 'Favorito', icon: f.favicon, label: f.title || prettyUrl(f.url), sub: hostOf(f.url), url: f.url, run: primaryAction(mode, f.url) });
+  }
+  for (const b of (prof.bookmarks || []).filter((b) => !seen.has(b.url) && matches(q, b.title, b.url, b.folder)).slice(0, 3)) {
+    seen.add(b.url);
+    out.push({ kind: 'Favorito', label: b.title || prettyUrl(b.url), sub: b.folder || hostOf(b.url), url: b.url, run: primaryAction(mode, b.url) });
   }
   const hist = (A.d().history[prof.id] || []).filter((h) => !seen.has(h.url) && matches(q, h.title, h.url)).slice(0, 4);
   for (const h of hist) out.push({ kind: 'Histórico', label: h.title || prettyUrl(h.url), sub: prettyUrl(h.url), run: primaryAction(mode, h.url) });
