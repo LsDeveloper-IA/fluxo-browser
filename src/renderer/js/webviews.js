@@ -8,8 +8,32 @@ export class WebviewLayer {
   constructor(root, events) {
     this.root = root;
     this.events = events; // { title, favicon, navigate, loading, nav, found, ready }
-    this.views = new Map(); // tabId -> { wrap, wv, wcId, ready, pendingUrl, zoom }
+    this.views = new Map(); // tabId -> { wrap, wv, wcId, ready }
     this.raf = 0;
+    // Abas que vieram do disco ao abrir o app: na primeira vez que carregam,
+    // voltam com o histórico salvo (Voltar/Avançar e rolagem).
+    this.restorable = new Set();
+    this.zoomFor = () => 1; // zoom salvo para o site do endereço
+  }
+
+  // O processo principal lê este endereço, troca pelo endereço de verdade e
+  // liga a página à aba (é assim que o histórico de cada aba é salvo).
+  srcFor(tid, url, restore = false) {
+    return `about:blank#fluxo-tab=${tid}&r=${restore ? 1 : 0}&url=${encodeURIComponent(url || 'about:blank')}`;
+  }
+
+  applyZoom(tid) {
+    const v = this.views.get(tid);
+    if (!v || !v.ready) return;
+    let url = '';
+    try { url = v.wv.getURL(); } catch { return; }
+    const z = this.zoomFor(url);
+    if (v.zoom !== z || v.wv.getZoomFactor?.() !== z) { v.zoom = z; v.wv.setZoomFactor(z); }
+  }
+
+  // Zoom mudou para um site: vale para todas as abas desse site, em qualquer Space.
+  applyZoomAll() {
+    for (const tid of this.views.keys()) this.applyZoom(tid);
   }
 
   has(tid) { return this.views.has(tid); }
@@ -29,9 +53,9 @@ export class WebviewLayer {
     wv.setAttribute('partition', partition);
     wv.setAttribute('allowpopups', '');
     wv.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes');
-    wv.setAttribute('src', tab.url || 'about:blank');
+    wv.setAttribute('src', this.srcFor(tab.id, tab.url, this.restorable.delete(tab.id)));
     wrap.appendChild(wv);
-    v = { wrap, wv, wcId: null, ready: false, zoom: 0 };
+    v = { wrap, wv, wcId: null, ready: false, zoom: 1 };
     this.views.set(tab.id, v);
     this.bind(tab.id, v);
     this.root.appendChild(wrap);
@@ -50,13 +74,13 @@ export class WebviewLayer {
         v.ready = true;
         v.wcId = wv.getWebContentsId();
         ev.ready(tid, v.wcId);
-        if (v.zoom) wv.setZoomLevel(v.zoom);
       }
+      this.applyZoom(tid);
       navState();
     });
     wv.addEventListener('page-title-updated', (e) => ev.title(tid, e.title));
     wv.addEventListener('page-favicon-updated', (e) => ev.favicon(tid, e.favicons?.[0] || ''));
-    wv.addEventListener('did-navigate', (e) => { ev.navigate(tid, e.url, true); navState(); });
+    wv.addEventListener('did-navigate', (e) => { ev.navigate(tid, e.url, true); navState(); this.applyZoom(tid); });
     wv.addEventListener('did-navigate-in-page', (e) => { if (e.isMainFrame) { ev.navigate(tid, e.url, false); navState(); } });
     wv.addEventListener('did-start-loading', () => ev.loading(tid, true));
     wv.addEventListener('did-stop-loading', () => { ev.loading(tid, false); navState(); });
@@ -76,7 +100,7 @@ export class WebviewLayer {
     const v = this.views.get(tid);
     if (!v) return;
     if (v.ready) v.wv.loadURL(url).catch(() => {});
-    else v.wv.setAttribute('src', url);
+    else v.wv.setAttribute('src', this.srcFor(tid, url));
   }
 
   call(tid, fn) {

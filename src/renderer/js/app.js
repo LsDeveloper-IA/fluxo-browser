@@ -4,6 +4,7 @@ import * as A from './state.js';
 import { WebviewLayer } from './webviews.js';
 import { App } from './ui.js';
 import { paneSearch } from './search.js';
+import { hostOf } from './util.js';
 
 const pagesRoot = document.getElementById('pages');
 
@@ -34,6 +35,8 @@ const layer = new WebviewLayer(pagesRoot, {
   found: (tid, result) => window.__fluxoFound?.(tid, result),
   focus: (tid) => onGuestFocus(tid),
 });
+
+layer.zoomFor = (url) => A.zoomOf(url);
 
 layer.ensureFor = (tid) => {
   const t = A.tab(tid);
@@ -69,15 +72,21 @@ function onGuestFocus(tid) {
   A.markActive(tid);
 }
 
-function zoom(delta) {
-  const tid = A.focusedTabId();
-  layer.call(tid, (wv, v) => {
-    v.zoom = delta === 0 ? 0 : Math.max(-5, Math.min(7, (v.zoom || 0) + delta));
-    wv.setZoomLevel(v.zoom);
-    A.showToast(`Zoom ${Math.round(100 * 1.2 ** v.zoom)}%`);
-    A.commit({ save: false });
-  });
+// Zoom por site: ⌘+ / ⌘- / ⌘0 valem para o site inteiro e ficam salvos.
+function zoom(dir) {
+  const t = A.tab(A.focusedTabId());
+  if (!t || !hostOf(t.url)) return;
+  const cur = A.zoomOf(t.url);
+  const steps = A.ZOOM_STEPS;
+  let next = 1;
+  if (dir > 0) next = steps.find((z) => z > cur + 0.001) || steps[steps.length - 1];
+  if (dir < 0) next = [...steps].reverse().find((z) => z < cur - 0.001) || steps[0];
+  A.setZoom(t.url, next);
+  layer.applyZoomAll();
+  A.showToast(`Zoom ${Math.round(next * 100)}% em ${hostOf(t.url)}`);
+  A.commit({ save: false });
 }
+window.__fluxoZoom = zoom;
 
 const COMMANDS = {
   'new-tab': () => A.openOverlay({ type: 'search', mode: 'new' }),
@@ -93,13 +102,22 @@ const COMMANDS = {
     const t = A.tab(A.focusedTabId());
     if (t) { window.fluxo.copyText(t.url); A.showToast('Endereço copiado'); A.commit({ save: false }); }
   },
-  find: () => { if (A.focusedTabId()) A.openOverlay({ type: 'find' }); },
+  // ⌘F com a busca já aberta só seleciona o texto para digitar outra coisa.
+  find: () => {
+    if (!A.focusedTabId()) return;
+    if (A.rt.overlay?.type === 'find') window.__fluxoFindFocus?.();
+    else A.openOverlay({ type: 'find' });
+  },
   reload: () => A.fx.reload(A.focusedTabId()),
   back: () => A.fx.goBack(A.focusedTabId()),
   forward: () => A.fx.goForward(A.focusedTabId()),
-  'zoom-in': () => zoom(0.5),
-  'zoom-out': () => zoom(-0.5),
+  'zoom-in': () => zoom(1),
+  'zoom-out': () => zoom(-1),
   'zoom-reset': () => zoom(0),
+  history: () => A.openOverlay({ type: 'history' }),
+  downloads: () => A.openOverlay({ type: 'downloads' }),
+  'find-next': () => findStep(true),
+  'find-prev': () => findStep(false),
   'next-space': () => A.cycleSpace(1),
   'prev-space': () => A.cycleSpace(-1),
   'archive-today': () => A.archiveToday(),
@@ -118,6 +136,13 @@ const COMMANDS = {
     A.openTab(text, { spaceId: A.tab(from)?.spaceId, after: from });
   },
 };
+// ⌘G / ⌘⇧G: próximo e anterior. Sem a barra aberta, reabre com a última busca.
+function findStep(forward) {
+  if (!A.focusedTabId()) return;
+  if (A.rt.overlay?.type === 'find') window.__fluxoFindStep?.(forward);
+  else if (A.rt.findQuery) A.openOverlay({ type: 'find', step: forward ? 1 : -1 });
+}
+
 for (let i = 1; i <= 9; i++) COMMANDS['space-' + i] = () => A.goSpaceIndex(i - 1);
 
 window.fluxo.onCommand((id, arg) => {
@@ -137,16 +162,34 @@ window.fluxo.onExternalUrl((url) => {
   if (t) A.fx.focus(t.id);
 });
 window.fluxo.onFullscreen((on) => { A.rt.fullscreen = on; A.commit({ save: false }); });
+window.fluxo.onDownload((info) => A.upsertDownload(info));
+
+// Fechar a janela grava o estado na hora (sem esperar o intervalo).
+window.addEventListener('beforeunload', () => A.saveNow(true));
 
 // Reposiciona as páginas quando a janela muda de tamanho.
 new ResizeObserver(() => layer.sync()).observe(document.body);
 
 // Arquivamento automático das abas soltas paradas há 12 h.
-setInterval(() => { A.autoArchive(); }, 5 * 60 * 1000);
+// Também grava a hora: o tempo com o app fechado não conta para esse prazo.
+setInterval(() => { A.autoArchive(); A.saveNow(false); }, 5 * 60 * 1000);
 
 await A.load();
+// Abas que vieram do disco voltam com Voltar/Avançar e rolagem.
+for (const tid of Object.keys(A.d().tabs)) layer.restorable.add(tid);
+checkDownloads();
 if (!A.space().view) A.rt.inlineFocus++;
 render(html`<${App} layer=${layer} />`, document.getElementById('root'));
 const firstTab = A.focusedTabId();
 if (firstTab) A.fx.focus(firstTab);
-window.fluxo.uiReady();
+
+// Downloads concluídos cujo arquivo foi apagado ou movido aparecem assim na lista.
+async function checkDownloads() {
+  const done = A.d().downloads.filter((x) => x.state === 'completed');
+  if (!done.length || !window.fluxo.downloadsExist) return;
+  const exist = await window.fluxo.downloadsExist(done.map((x) => x.path));
+  let changed = false;
+  done.forEach((x, i) => { if (!!x.missing !== !exist[i]) { x.missing = !exist[i]; changed = true; } });
+  if (changed) A.commit({ save: false });
+}
+window.__fluxoCheckDownloads = checkDownloads;

@@ -114,8 +114,28 @@ janela/instância do Fluxo por vez.
   digitando "tema". Só muda a interface do Fluxo; a página do site fica igual.
 - **⌘S** esconde a barra lateral; encoste o mouse na borda esquerda para ela
   aparecer flutuando.
-- Buscar na página, zoom, voltar/avançar, menu de contexto nas páginas,
-  pop-ups de login (OAuth) e links que abrem em nova aba.
+- **Sessão salva**: ao fechar e abrir o app, tudo volta como estava: Spaces,
+  fixadas, Hoje, splits, a aba à vista, o tamanho e a posição da janela e, em
+  cada aba, o Voltar/Avançar e a rolagem da página. O tempo com o app fechado
+  não conta para o arquivamento automático de 12 h. Se o arquivo de estado
+  corromper, o Fluxo usa a cópia de segurança da última abertura.
+- **Downloads**: vão direto para a pasta Downloads (nome repetido ganha
+  " (1)"). O ícone de download aparece no rodapé da barra com um anel de
+  progresso; o painel (⌘⇧J) abre o arquivo, mostra na pasta, pausa e cancela.
+  O progresso também aparece no ícone do app no Dock/barra de tarefas.
+  Botão direito num link: "Baixar link"; numa imagem: "Salvar imagem".
+- **Histórico** (⌘Y): pesquisável, agrupado por dia, por perfil. Enter abre
+  numa aba nova, ⇧Enter abre ao lado. Apaga um item ou tudo. No ⌘K, as buscas
+  mostram o histórico e "Ver todo o histórico com…".
+- **Buscar na página** (⌘F): contador "3 de 12", ⌘G / ⌘⇧G andam entre os
+  resultados mesmo com o foco na página, e a última busca fica lembrada.
+- **Zoom por site**: ⌘+ / ⌘- / ⌘0 valem para o site inteiro, em todos os
+  Spaces, e ficam salvos. Com zoom diferente de 100%, o endereço na barra
+  lateral mostra a porcentagem (clique para voltar a 100%).
+- **Reabrir aba fechada** (⌘⇧T): volta a última aba que você fechou, no mesmo
+  Space e na mesma posição da lista.
+- Voltar/avançar, menu de contexto nas páginas, pop-ups de login (OAuth) e
+  links que abrem em nova aba.
 
 ## Atalhos
 
@@ -127,7 +147,7 @@ No Windows, troque ⌘ por Ctrl.
 | ⌘L | Editar endereço da aba atual |
 | ⌘K | Comandos |
 | ⌘W | Arquivar aba |
-| ⌘⇧T | Reabrir a última arquivada |
+| ⌘⇧T | Reabrir a última aba fechada |
 | ⌘⇧K | Arquivar abas de hoje |
 | ⌘\ | Split view / mais um painel |
 | ⌘S | Mostrar/esconder barra lateral |
@@ -137,14 +157,17 @@ No Windows, troque ⌘ por Ctrl.
 | ⌘1 a ⌘9 | Ir para o Space |
 | ⌘⌥→ / ⌘⌥← | Próximo / anterior Space |
 | ⌘F | Buscar na página |
+| ⌘G / ⌘⇧G | Próximo / anterior resultado da busca |
+| ⌘Y | Histórico |
+| ⌘⇧J | Downloads |
 | ⌘R, ⌘[, ⌘] | Recarregar, voltar, avançar |
-| ⌘= / ⌘- / ⌘0 | Zoom |
+| ⌘= / ⌘- / ⌘0 | Zoom do site (fica salvo) |
 
 ## Como o código está organizado
 
 ```
 src/main/main.js        janela, menu e atalhos, segurança das páginas, IPC
-src/main/store.js       estado salvo em JSON (escrita atômica)
+src/main/store.js       estado salvo em JSON (escrita atômica + cópia de segurança)
 src/preload.js          ponte segura entre interface e processo principal
 src/renderer/index.html
 src/renderer/styles.css visual e animações
@@ -168,11 +191,16 @@ Decisões técnicas:
 - Os atalhos são definidos num só lugar (`SHORTCUTS` em `main.js`) e valem
   mesmo com o foco dentro da página.
 - O user agent remove "Electron" para sites como o login do Google aceitarem.
+- Sessão: a interface salva o estado das abas em `fluxo-state.json`. O
+  processo principal salva o histórico de cada aba (Voltar/Avançar e rolagem)
+  em `fluxo-tabs.json` e devolve com `navigationHistory.restore()` quando a aba
+  carrega pela primeira vez depois de abrir o app. Para ligar cada página à sua
+  aba, a interface cria o `<webview>` com um endereço-marcador
+  (`about:blank#fluxo-tab=…`) que o `will-attach-webview` troca pelo endereço real.
 
 ## Próximos passos
 
 - Regras de links (escolher o Space certo para cada link de outro app).
 - Redimensionar painéis do split arrastando.
-- Extensões do Chrome, downloads com painel próprio, importação de favoritos.
-- Assinar e notarizar os instaladores (certificado Apple e Windows) e
-  atualização automática.
+- Extensões do Chrome, importação de favoritos.
+- Empacotar instaladores (.dmg e .exe) com assinatura.
