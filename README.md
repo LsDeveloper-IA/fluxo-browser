@@ -16,6 +16,70 @@ npm start
 Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
 (`~/Library/Application Support/Fluxo` no Mac, `%APPDATA%\Fluxo` no Windows).
 
+## Instalar como app
+
+### Baixar pronto (GitHub Actions)
+
+Cada push no `main` gera os instaladores. No GitHub, abra **Actions >
+Instaladores**, entre na execução mais recente e baixe em **Artifacts**:
+
+- `Fluxo-mac`: `Fluxo-<versão>-arm64.dmg` (Mac com Apple Silicon, M1 em diante)
+  e `Fluxo-<versão>-x64.dmg` (Mac Intel).
+- `Fluxo-windows`: `Fluxo-Setup-<versão>.exe`.
+
+### Gerar no próprio computador
+
+```bash
+npm install
+npm run dist:mac   # no Mac: cria dist/Fluxo-<versão>-arm64.dmg e -x64.dmg
+npm run dist:win   # no Windows: cria dist/Fluxo-Setup-<versão>.exe
+```
+
+Gerado na própria máquina, o app não passa pela quarentena do macOS e abre
+direto, sem os passos abaixo.
+
+### Abrir o app sem assinatura
+
+O Fluxo ainda não tem certificado de desenvolvedor, então o sistema avisa na
+primeira abertura de um instalador baixado da internet.
+
+**Mac**
+
+1. Abra o `.dmg` e arraste o Fluxo para **Aplicativos**.
+2. Abra o Fluxo. O macOS diz que não pode verificar o app: clique em **OK**
+   (ou **Concluído**).
+3. Vá em **Ajustes do Sistema > Privacidade e Segurança**, role até o aviso
+   sobre o Fluxo e clique em **Abrir Mesmo Assim**. Confirme com sua senha.
+   Só precisa fazer isso uma vez.
+
+Se o macOS disser que o app "está danificado", rode no Terminal e abra de novo:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Fluxo.app
+```
+
+**Windows**
+
+Ao abrir o instalador, o SmartScreen mostra "O Windows protegeu o computador":
+clique em **Mais informações > Executar assim mesmo**. A instalação é só para o
+seu usuário e não pede administrador.
+
+### Tornar o Fluxo o navegador padrão
+
+Pelo menu **Fluxo > Tornar o Fluxo o navegador padrão** (no Windows, menu
+**Arquivo**) ou pelo ⌘K digitando "navegador padrão".
+
+- **Mac**: o sistema pergunta se quer trocar; escolha **Usar "Fluxo"**. Também
+  dá para escolher em **Ajustes do Sistema > Área de Trabalho e Dock >
+  Navegador padrão**.
+- **Windows**: abre **Configurações > Aplicativos padrão** já no Fluxo; defina
+  o Fluxo para HTTP e HTTPS.
+
+Links abertos em outros apps (Slack, Mail, Notion…) viram uma aba nova no
+Space atual, e a janela do Fluxo vem para a frente. Se o Fluxo estiver
+fechado, ele abre e restaura seus Spaces antes de abrir o link. Só existe uma
+janela/instância do Fluxo por vez.
+
 ## O que já funciona
 
 - **Barra lateral**: endereço da aba em foco, favoritos do perfil, abas fixadas
@@ -89,6 +153,8 @@ src/renderer/js/webviews.js camada das páginas (um <webview> por aba)
 src/renderer/js/search.js   sugestões da barra de pesquisa e comandos
 src/renderer/js/ui.js       componentes (Preact + htm, sem build)
 src/renderer/js/app.js      liga tudo e recebe os comandos do menu
+build/                      ícone (icon.svg/icon.png) e registro do navegador no Windows
+.github/workflows/build.yml instaladores gerados no GitHub Actions
 ```
 
 Decisões técnicas:
@@ -105,8 +171,8 @@ Decisões técnicas:
 
 ## Próximos passos
 
-- Regras de links (abrir links de outros apps no Space certo) e ser navegador
-  padrão.
+- Regras de links (escolher o Space certo para cada link de outro app).
 - Redimensionar painéis do split arrastando.
 - Extensões do Chrome, downloads com painel próprio, importação de favoritos.
-- Empacotar instaladores (.dmg e .exe) com assinatura.
+- Assinar e notarizar os instaladores (certificado Apple e Windows) e
+  atualização automática.

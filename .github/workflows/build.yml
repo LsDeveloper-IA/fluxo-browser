@@ -1,0 +1,46 @@
+# Gera os instaladores do Fluxo (.dmg no Mac, .exe no Windows) e deixa os
+# arquivos para baixar na aba "Actions" do GitHub (seção "Artifacts").
+name: Instaladores
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: dist:mac
+            name: Fluxo-mac
+          - os: windows-latest
+            script: dist:win
+            name: Fluxo-windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run ${{ matrix.script }} -- --publish never
+        env:
+          # Ainda sem certificado: o Mac recebe assinatura ad-hoc e o Windows sai sem assinatura.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # Em PRs o electron-builder pula a assinatura; queremos a ad-hoc também neles
+          # (sem ela o .app fica com assinatura quebrada no Apple Silicon).
+          CSC_FOR_PULL_REQUEST: "true"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.exe
+          if-no-files-found: error
+          retention-days: 30
