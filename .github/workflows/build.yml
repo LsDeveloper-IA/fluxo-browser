@@ -36,6 +36,18 @@ jobs:
           # Em PRs o electron-builder pula a assinatura; queremos a ad-hoc também neles
           # (sem ela o .app fica com assinatura quebrada no Apple Silicon).
           CSC_FOR_PULL_REQUEST: "true"
+      - name: Conferir arquiteturas do app do Mac
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          app="dist/mac-universal/Fluxo.app"
+          for bin in "$app/Contents/MacOS/Fluxo" "$app/Contents/Frameworks/Electron Framework.framework/Electron Framework"; do
+            archs=$(lipo -archs "$bin")
+            echo "$bin: $archs"
+            case "$archs" in *arm64*) ;; *) echo "Falta arm64"; exit 1 ;; esac
+            case "$archs" in *x86_64*) ;; *) echo "Falta x86_64"; exit 1 ;; esac
+          done
+          codesign --verify --deep --strict "$app" && echo "Assinatura ad-hoc ok"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
