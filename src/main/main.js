@@ -14,6 +14,69 @@ const PARTITION_PREFIX = 'persist:fluxo-';
 
 app.setName('Fluxo');
 
+// ---------- Links vindos de outros apps ----------
+// O Fluxo pode ser o navegador padrão. Links de outros apps chegam:
+// - no Mac, pelo evento 'open-url' (pode vir antes da janela existir);
+// - no Windows/Linux, como argumento do processo (na primeira abertura) ou
+//   pela segunda instância, que só repassa o link e fecha.
+// Os links ficam numa fila até a interface avisar que está pronta.
+const pendingLinks = [];
+let uiReady = false;
+
+function linkFromArg(arg) {
+  if (typeof arg !== 'string') return null;
+  return /^https?:\/\//i.test(arg) ? arg : null;
+}
+
+function handleExternalLink(url) {
+  if (!url) return;
+  if (!uiReady || !win || win.isDestroyed()) {
+    pendingLinks.push(url);
+    if (app.isReady() && !win) createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.webContents.send('external-url', url);
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const links = argv.map(linkFromArg).filter(Boolean);
+    if (links.length) links.forEach(handleExternalLink);
+    else if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  });
+}
+app.on('open-url', (event, url) => { event.preventDefault(); handleExternalLink(url); });
+// O Mac só lista como navegador quem também abre arquivos HTML. Por segurança
+// as páginas não carregam arquivos locais, então por ora só trazemos a janela.
+app.on('open-file', (event) => { event.preventDefault(); if (win) win.show(); });
+if (!isMac) process.argv.slice(1).map(linkFromArg).filter(Boolean).forEach((u) => pendingLinks.push(u));
+
+// ---------- Navegador padrão ----------
+// Em desenvolvimento (npm start) o registro aponta para o Electron com o
+// caminho do projeto; no app instalado, para o próprio Fluxo.
+function protocolArgs() {
+  return process.defaultApp && process.argv.length >= 2 ? [process.execPath, [path.resolve(process.argv[1])]] : [];
+}
+function isDefaultBrowser() {
+  return ['http', 'https'].every((p) => app.isDefaultProtocolClient(p, ...protocolArgs()));
+}
+function makeDefaultBrowser() {
+  if (isWin) {
+    // No Windows 10/11 o próprio sistema precisa confirmar: abrimos a tela
+    // de aplicativos padrão já no Fluxo (registrado pelo instalador).
+    shell.openExternal('ms-settings:defaultapps?registeredAppUser=Fluxo').catch(() => shell.openExternal('ms-settings:defaultapps'));
+    return;
+  }
+  // No Mac, o sistema mostra um aviso pedindo para confirmar a troca.
+  for (const p of ['http', 'https']) app.setAsDefaultProtocolClient(p, ...protocolArgs());
+}
+
 // Alguns sites recusam o "Electron" no user agent (ex.: login do Google).
 // Usamos o user agent do Chromium puro.
 function cleanUA(ua) {
@@ -170,6 +233,8 @@ function buildMenu() {
       submenu: [
         { role: 'about', label: 'Sobre o Fluxo' },
         { type: 'separator' },
+        { label: 'Tornar o Fluxo o navegador padrão', click: () => makeDefaultBrowser() },
+        { type: 'separator' },
         { role: 'hide', label: 'Ocultar Fluxo' },
         { role: 'hideOthers', label: 'Ocultar outros' },
         { role: 'unhide', label: 'Mostrar tudo' },
@@ -184,7 +249,11 @@ function buildMenu() {
         byId('archive-tab'), byId('restore-last'), byId('archive-today'),
         { label: 'Abrir arquivo', click: () => sendCmd('open-archive') },
         { label: 'Novo Space', click: () => sendCmd('new-space') },
-        ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit', label: 'Sair' }]),
+        ...(isMac ? [] : [
+          { type: 'separator' },
+          { label: 'Tornar o Fluxo o navegador padrão', click: () => makeDefaultBrowser() },
+          { type: 'separator' }, { role: 'quit', label: 'Sair' },
+        ]),
       ],
     },
     {
@@ -567,8 +636,18 @@ ipcMain.handle('profile:clear', async (_e, profileId) => {
 
 ipcMain.handle('app:info', () => ({ platform: process.platform, version: app.getVersion(), partitionPrefix: PARTITION_PREFIX }));
 
+// A interface carregou o estado e já pode abrir os links que chegaram antes.
+ipcMain.on('ui:ready', () => {
+  uiReady = true;
+  const links = pendingLinks.splice(0);
+  for (const url of links) win.webContents.send('external-url', url);
+});
+ipcMain.handle('browser:is-default', () => isDefaultBrowser());
+ipcMain.on('browser:make-default', () => makeDefaultBrowser());
+
 // ---------- Ciclo de vida ----------
 app.whenReady().then(() => {
+  if (!gotLock) return;
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!win) createWindow(); });
