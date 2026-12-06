@@ -125,6 +125,7 @@ export const S = { data: freshState() };
 export const rt = {
   overlay: null, // { type: 'search'|'archive'|'history'|'downloads'|'space'|'find', ... }
   findQuery: '', // última busca na página (⌘G repete)
+  update: null, // estado do atualizador automático (só no app instalado do Mac)
   dlUnseen: false, // download novo ainda não visto: pontinho no ícone
   loading: {}, // tabId -> bool
   nav: {}, // tabId -> { back, forward }

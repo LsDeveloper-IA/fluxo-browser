@@ -38,6 +38,8 @@ export function commands() {
     { label: A.profileOf(sp).adblock ? 'Desligar bloqueador de anúncios neste perfil' : 'Ligar bloqueador de anúncios neste perfil', run: () => A.setAdblock(sp.profileId, !A.profileOf(sp).adblock) },
     { label: 'Novo Space', run: () => A.openOverlay({ type: 'space', mode: 'new' }) },
     { label: 'Tornar o Fluxo o navegador padrão', run: () => window.fluxo.makeDefaultBrowser() },
+    { label: 'Procurar atualizações', hide: window.fluxo.platform !== 'darwin', run: () => window.__fluxoCmd?.('check-updates') },
+    { label: `Reiniciar para atualizar (versão ${A.rt.update?.version || ''})`, hide: A.rt.update?.status !== 'ready', run: () => window.fluxo.restartToUpdate() },
     { label: `Editar Space “${sp.name}”`, run: () => A.openOverlay({ type: 'space', mode: 'edit', id: sp.id }) },
     { label: 'Ferramentas do desenvolvedor da página', key: MOD + ALT + 'I', hide: !t, run: () => window.__fluxoDevtools?.(tid) },
   ];

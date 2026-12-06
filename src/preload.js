@@ -34,6 +34,11 @@ contextBridge.exposeInMainWorld('fluxo', {
   uiReady: () => ipcRenderer.send('ui:ready'),
   isDefaultBrowser: () => ipcRenderer.invoke('browser:is-default'),
   makeDefaultBrowser: () => ipcRenderer.send('browser:make-default'),
+  checkUpdates: () => ipcRenderer.invoke('update:check'),
+  updateState: () => ipcRenderer.invoke('update:state'),
+  restartToUpdate: () => ipcRenderer.send('update:restart'),
+  openReleases: () => ipcRenderer.send('update:releases'),
+  onUpdateState: on('update-state'),
   onExternalUrl: on('external-url'),
   // Extensões, bloqueador e importação
   extProfiles: (list) => ipcRenderer.invoke('ext:profiles', list),

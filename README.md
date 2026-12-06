@@ -20,8 +20,9 @@ Os dados (Spaces, abas, arquivo, histórico) ficam no diretório de dados do app
 
 ### Baixar pronto (GitHub Actions)
 
-Cada push no `main` gera os instaladores. No GitHub, abra **Actions >
-Instaladores**, entre na execução mais recente e baixe em **Artifacts**:
+Cada push no `main` gera os instaladores e publica em
+[Releases](https://github.com/LsDeveloper-IA/fluxo-browser/releases/latest)
+(também ficam em **Actions > Instaladores > Artifacts**):
 
 - `Fluxo-mac`: `Fluxo-<versão>-mac.dmg`, app universal (roda nativo em Mac
   com Apple Silicon e em Mac Intel, sem Rosetta).
@@ -63,6 +64,29 @@ xattr -dr com.apple.quarantine /Applications/Fluxo.app
 Ao abrir o instalador, o SmartScreen mostra "O Windows protegeu o computador":
 clique em **Mais informações > Executar assim mesmo**. A instalação é só para o
 seu usuário e não pede administrador.
+
+### Atualização automática (Mac)
+
+O Fluxo instalado em **Aplicativos** se atualiza sozinho, sem passar de novo
+pelo aviso do Gatekeeper:
+
+- Cada push no `main` vira uma versão nova (`0.1.<número do build>`) em
+  [Releases](https://github.com/LsDeveloper-IA/fluxo-browser/releases), com o
+  `.dmg`, o `.zip` do Mac e o `.exe`.
+- O app procura versão nova 20 s depois de abrir e a cada 4 horas. Quando
+  acha, baixa em segundo plano, confere o SHA-256 e a assinatura e mostra
+  "Versão X pronta · Reiniciar" na barra lateral. Se você só fechar o Fluxo,
+  ele instala ao sair e abre atualizado da próxima vez.
+- Para procurar na hora: menu **Fluxo > Procurar atualizações…** ou ⌘K
+  "atualizações".
+
+Como funciona: o atualizador padrão do Electron exige app assinado pela Apple,
+então o Fluxo usa um próprio (`src/main/updater.js`). O `.zip` é baixado pelo
+próprio app, e arquivo baixado assim não recebe o atributo de quarentena do
+macOS. Depois de conferido, um script troca o `Fluxo.app` em Aplicativos
+quando o app fecha. Só funciona com o Fluxo em Aplicativos (não aberto direto
+do `.dmg` ou de Downloads). No Windows, por enquanto, instale a versão nova
+pelo `.exe`.
 
 ### Tornar o Fluxo o navegador padrão
 
@@ -177,6 +201,7 @@ src/main/store.js       estado salvo em JSON (escrita atômica)
 src/main/extensions.js  extensões por perfil (Web Store, pasta, popups, abas)
 src/main/adblock.js     bloqueador de anúncios por perfil
 src/main/importer.js    importação do Dia, Arc, Chrome, Brave e Edge
+src/main/updater.js     atualização automática no Mac (Releases do GitHub)
 src/preload.js          ponte segura entre interface e processo principal
 src/renderer/index.html
 src/renderer/styles.css visual e animações
