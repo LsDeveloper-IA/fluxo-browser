@@ -2,7 +2,7 @@
 // Cria a janela, o menu com os atalhos, cuida das páginas (webviews) e
 // guarda o estado em disco. Toda a interface vive no renderer.
 const {
-  app, BrowserWindow, Menu, MenuItem, ipcMain, webContents, session, clipboard, shell, nativeTheme,
+  app, BrowserWindow, Menu, MenuItem, ipcMain, webContents, session, clipboard, shell, nativeTheme, screen,
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
