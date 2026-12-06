@@ -236,7 +236,9 @@ await A.load();
 for (const tid of Object.keys(A.d().tabs)) layer.restorable.add(tid);
 checkDownloads();
 syncProfiles();
-if (!A.space().view) A.rt.inlineFocus++;
+// Primeiro uso: abre as boas-vindas por cima de tudo.
+if (!A.d().welcomed) A.rt.overlay = { type: 'welcome' };
+else if (!A.space().view) A.rt.inlineFocus++;
 render(html`<${App} layer=${layer} />`, document.getElementById('root'));
 const firstTab = A.focusedTabId();
 if (firstTab) A.fx.focus(firstTab);

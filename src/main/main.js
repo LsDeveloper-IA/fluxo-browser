@@ -153,6 +153,11 @@ function matchShortcut(input) {
 let win = null;
 const store = new Store(app.getPath('userData'));
 const winStore = new Store(app.getPath('userData'), 'fluxo-window.json');
+// Cores do tema da última vez: a janela já nasce com elas, sem piscar a cor
+// clara antes da interface aparecer (no Vidro escuro isso destoava muito).
+const lookStore = new Store(app.getPath('userData'), 'fluxo-look.json');
+const look = { bg: '#E6E8F8', fg: '#232A66', dark: false, ...(lookStore.load() || {}) };
+const okColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
 // ---------- Sessão: histórico de cada aba ----------
 // O estado das abas (Spaces, fixadas, split) é salvo pela interface. Aqui
@@ -346,6 +351,7 @@ function trackBounds(initial) {
 }
 
 function createWindow() {
+  // Sempre claro: o tema do Fluxo não muda o modo claro/escuro dos sites.
   nativeTheme.themeSource = 'light';
   const bounds = savedBounds();
   win = new BrowserWindow({
@@ -356,9 +362,9 @@ function createWindow() {
     minHeight: 520,
     show: false,
     title: 'Fluxo',
-    backgroundColor: '#E6E8F8',
+    backgroundColor: look.bg,
     ...(isMac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: LIGHTS } : {}),
-    ...(!isMac ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#E6E8F8', symbolColor: '#232A66', height: 44 } } : {}),
+    ...(!isMac ? { titleBarStyle: 'hidden', titleBarOverlay: { color: look.bg, symbolColor: look.fg, height: 44 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       webviewTag: true,
@@ -615,8 +621,12 @@ ipcMain.handle('menu:popup', (_e, items) => new Promise((resolve) => {
   Menu.buildFromTemplate(build(items)).popup({ window: win, callback: () => setTimeout(() => resolve(chosen), 0) });
 }));
 
-ipcMain.on('win:theme', (_e, { bg, fg }) => {
-  if (!win) return;
+ipcMain.on('win:theme', (_e, { bg, fg, dark } = {}) => {
+  if (!win || !okColor(bg) || !okColor(fg)) return;
+  if (bg !== look.bg || fg !== look.fg || !!dark !== look.dark) {
+    Object.assign(look, { bg, fg, dark: !!dark });
+    lookStore.save(look);
+  }
   win.setBackgroundColor(bg);
   placeLights();
   if (!isMac && win.setTitleBarOverlay) {
@@ -700,6 +710,7 @@ app.whenReady().then(() => {
 // Ao sair, lê a rolagem de cada aba antes de fechar (no máximo 0,7 s).
 app.on('before-quit', (e) => {
   store.flush();
+  lookStore.flush();
   if (quitting) return;
   e.preventDefault();
   quitting = true;

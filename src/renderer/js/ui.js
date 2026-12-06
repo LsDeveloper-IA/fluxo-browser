@@ -53,7 +53,8 @@ export function App({ layer }) {
   const c = A.themed(A.colorOf(sp));
   const ov = A.rt.overlay;
 
-  useEffect(() => { window.fluxo?.setTheme({ bg: c.tint, fg: c.ink }); }, [c.tint, c.ink]);
+  const dark = A.theme() === 'vidro';
+  useEffect(() => { window.fluxo?.setTheme({ bg: c.tint, fg: c.ink, dark }); }, [c.tint, c.ink, dark]);
   // Mac: os botões da janela só aparecem com a barra lateral à vista.
   const lights = !D.sidebarHidden || A.rt.peek;
   useEffect(() => { window.fluxo?.setTrafficLights?.(lights); }, [lights]);
@@ -93,6 +94,7 @@ export function App({ layer }) {
       ${ov?.type === 'find' && html`<${FindBar} key=${'f' + A.focusedTabId()} layer=${layer} ov=${ov} />`}
       ${ov?.type === 'extensions' && html`<${ExtensionsOverlay} />`}
       ${ov?.type === 'import' && html`<${ImportOverlay} />`}
+      ${ov?.type === 'welcome' && html`<${Welcome} />`}
       ${A.rt.toast && html`<${Toast} key=${A.rt.toast.id} t=${A.rt.toast} />`}
     </div>`;
 }
@@ -1012,6 +1014,160 @@ function ImportOverlay() {
               ${result.extensions.failed.length > 0 && html` Não carregaram: ${result.extensions.failed.map((x) => x.name).join(', ')}.`}</li>`}
           </ul>
           <div class="dlg-actions"><button type="button" class="primary-btn" onClick=${close}>Pronto</button></div>`}
+      </div>
+    </div>`;
+}
+
+// ---------- Boas-vindas ----------
+// Aparece no primeiro uso (e pelo ⌘K, "Ver boas-vindas"). Uma abertura curta
+// com a marca desenhando as ondas do Fluxo e depois três passos úteis: o
+// visual, trazer as coisas do outro navegador e virar o navegador padrão.
+// Tudo pulável (Esc ou "Pular"); só transform e opacity nas animações.
+const WELCOME_STEPS = 5; // abertura, visual, importar, padrão, atalhos
+
+function WaveMark({ size = 96 }) {
+  // As mesmas três ondas do ícone do app, desenhadas uma depois da outra.
+  const d = [
+    'M300 410 C 400 330, 500 330, 560 400 S 690 480, 740 400',
+    'M284 540 C 384 460, 484 460, 544 530 S 674 610, 724 530',
+    'M300 670 C 400 590, 500 590, 560 660 S 690 740, 740 660',
+  ];
+  return html`
+    <svg class="w-mark" width=${size} height=${size} viewBox="100 100 824 824" aria-hidden="true">
+      <rect class="w-mark-bg" x="100" y="100" width="824" height="824" rx="186" />
+      ${d.map((p, i) => html`<path class=${'w-wave w' + i} d=${p} pathLength="1" />`)}
+    </svg>`;
+}
+
+function ThemeCard({ id, name, on, onPick }) {
+  return html`
+    <button type="button" class=${'w-theme' + (on ? ' on' : '')} onClick=${onPick} aria-pressed=${on}>
+      <span class=${'w-mini mini-' + id}>
+        <span class="mini-side"><i></i><i></i><i></i><i></i></span>
+        <span class="mini-page"><i></i><i></i></span>
+      </span>
+      <span class="w-theme-name">${on && html`<${Icon} n="check" s=${13} w=${2.4} />`}${name}</span>
+    </button>`;
+}
+
+function Welcome() {
+  const [step, setStep] = useState(0);
+  const [leaving, setLeaving] = useState(false);
+  const [source, setSource] = useState(undefined); // undefined: procurando; null: nenhum
+  const [wantImport, setWantImport] = useState(false);
+  const [isDefault, setIsDefault] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const root = useRef(null);
+  const theme = A.theme();
+
+  useEffect(() => { root.current?.focus(); }, []);
+  useEffect(() => {
+    window.fluxo.importSources?.().then((list) => {
+      const best = (list || []).find((x) => x.id.startsWith('dia:')) || (list || []).find((x) => x.id.startsWith('arc:')) || (list || [])[0];
+      setSource(best || null);
+    }).catch(() => setSource(null));
+    window.fluxo.isDefaultBrowser?.().then((v) => setIsDefault(!!v)).catch(() => {});
+  }, []);
+  // Depois de pedir para virar padrão, o sistema pergunta ao usuário: confere
+  // algumas vezes até a resposta aparecer.
+  useEffect(() => {
+    if (!asked || isDefault) return undefined;
+    let n = 0;
+    const timer = setInterval(() => {
+      if (++n > 20) { clearInterval(timer); return; }
+      window.fluxo.isDefaultBrowser?.().then((v) => { if (v) { setIsDefault(true); clearInterval(timer); } });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [asked, isDefault]);
+
+  const finish = (thenImport = wantImport) => {
+    if (leaving) return;
+    setLeaving(true);
+    setTimeout(() => {
+      A.closeOverlay();
+      if (thenImport && source) A.openOverlay({ type: 'import' });
+      else if (!A.space().view) { A.rt.inlineFocus++; A.commit({ save: false }); }
+    }, 380);
+  };
+  const go = (n) => setStep(Math.max(0, Math.min(WELCOME_STEPS - 1, n)));
+  const next = () => (step === WELCOME_STEPS - 1 ? finish() : go(step + 1));
+
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); go(step - 1); }
+    else if (e.key === 'Enter' && e.target === root.current) { e.preventDefault(); next(); }
+  };
+
+  const pos = (i) => (i === step ? 'now' : i < step ? 'past' : 'next');
+  const sourceName = source ? source.browser || 'seu navegador' : null;
+  const keys = [
+    { k: MOD + 'T', t: 'Nova aba', d: 'Só uma barra de pesquisa. A aba nasce quando você vai a algum lugar.' },
+    { k: MOD + 'K', t: 'Comandos', d: 'Abas, Spaces, temas e ajustes num só lugar.' },
+    { k: MOD + '\\', t: 'Split view', d: 'Até quatro páginas lado a lado.' },
+    { k: MOD + 'S', t: 'Esconder a barra', d: 'A página fica com a tela toda.' },
+  ];
+
+  return html`
+    <div ref=${root} class=${'welcome' + (leaving ? ' leaving' : '')} role="dialog" aria-modal="true" aria-label="Boas-vindas ao Fluxo" tabindex="-1" onKeyDown=${onKey}>
+      <div class="w-bg" aria-hidden="true"><span class="w-blob b1"></span><span class="w-blob b2"></span><span class="w-blob b3"></span></div>
+      ${step > 0 && html`<button type="button" class="w-back" onClick=${() => go(step - 1)} aria-label="Voltar"><${Icon} n="back" s=${15} /></button>`}
+      <button type="button" class="w-skip" onClick=${() => finish(false)}>Pular</button>
+
+      <div class="w-stage">
+        <section class=${'w-step intro ' + pos(0)} aria-hidden=${step !== 0}>
+          <${WaveMark} size=${104} />
+          <h1 class="w-title">Fluxo</h1>
+          <p class="w-sub">Navegar sem atrito, no seu ritmo.</p>
+          <button type="button" class="primary-btn w-cta" onClick=${next}>Começar</button>
+        </section>
+
+        <section class=${'w-step ' + pos(1)} aria-hidden=${step !== 1}>
+          <p class="w-kicker">1 de 3</p>
+          <h2 class="w-h">Escolha o visual</h2>
+          <p class="w-p">Dá para trocar quando quiser pelo ${MOD}K. Os sites continuam como são.</p>
+          <div class="w-themes">
+            ${A.THEMES.map((th) => html`<${ThemeCard} key=${th.id} id=${th.id} name=${th.name} on=${theme === th.id} onPick=${() => A.setTheme(th.id)} />`)}
+          </div>
+          <button type="button" class="primary-btn w-cta" onClick=${next}>Continuar</button>
+        </section>
+
+        <section class=${'w-step ' + pos(2)} aria-hidden=${step !== 2}>
+          <p class="w-kicker">2 de 3</p>
+          <h2 class="w-h">Traga o que é seu</h2>
+          <p class="w-p">${source === undefined ? 'Procurando outros navegadores neste computador…'
+            : source ? html`Encontramos o <strong>${sourceName}</strong>. Favoritos, histórico, logins abertos e extensões vêm junto. Senhas não.`
+              : 'Nenhum outro navegador encontrado. Você pode importar depois pelo ' + MOD + 'K.'}</p>
+          <div class="w-actions">
+            ${source && html`<button type="button" class="primary-btn w-cta" onClick=${() => { setWantImport(true); next(); }}>Importar do ${sourceName}</button>`}
+            <button type="button" class=${source ? 'w-link' : 'primary-btn w-cta'} onClick=${() => { setWantImport(false); next(); }}>${source ? 'Agora não' : 'Continuar'}</button>
+          </div>
+        </section>
+
+        <section class=${'w-step ' + pos(3)} aria-hidden=${step !== 3}>
+          <p class="w-kicker">3 de 3</p>
+          <h2 class="w-h">Links abrindo no Fluxo</h2>
+          <p class="w-p">Torne o Fluxo o navegador padrão e os links de outros apps abrem numa aba nova do Space atual.</p>
+          <div class="w-actions">
+            ${isDefault
+              ? html`<div class="w-done"><${Icon} n="check" s=${15} w=${2.4} />O Fluxo já é o navegador padrão</div>
+                <button type="button" class="primary-btn w-cta" onClick=${next}>Continuar</button>`
+              : html`<button type="button" class="primary-btn w-cta" onClick=${() => { window.fluxo.makeDefaultBrowser?.(); setAsked(true); }}>${asked ? 'Confirme no aviso do sistema…' : 'Tornar padrão'}</button>
+                <button type="button" class="w-link" onClick=${next}>${asked ? 'Continuar' : 'Agora não'}</button>`}
+          </div>
+        </section>
+
+        <section class=${'w-step ' + pos(4)} aria-hidden=${step !== 4}>
+          <h2 class="w-h">Quatro atalhos para começar</h2>
+          <div class="w-keys">
+            ${keys.map((x, i) => html`<div class="w-key" style=${{ '--i': i }}><kbd>${x.k}</kbd><strong>${x.t}</strong><span>${x.d}</span></div>`)}
+          </div>
+          <button type="button" class="primary-btn w-cta" onClick=${() => finish()}>${wantImport && source ? 'Importar e começar' : 'Começar a navegar'}</button>
+        </section>
+      </div>
+
+      <div class="w-dots" role="tablist" aria-label="Passos">
+        ${Array.from({ length: WELCOME_STEPS }, (_, i) => html`<button type="button" role="tab" aria-selected=${i === step} aria-label=${'Passo ' + (i + 1)} class=${'w-dot' + (i === step ? ' on' : '')} onClick=${() => go(i)}></button>`)}
       </div>
     </div>`;
 }

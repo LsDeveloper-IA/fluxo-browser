@@ -783,7 +783,8 @@ export function closeOverlay() {
   const o = rt.overlay;
   rt.overlay = null;
   if (o?.type === 'search' && o.mode === 'pane') dropEmptyPane();
-  commit({ save: false });
+  // Fechar as boas-vindas (concluindo ou pulando) marca como vistas.
+  if (o?.type === 'welcome') { S.data.welcomed = Date.now(); commit(); } else commit({ save: false });
   const tid = focusedTabId();
   if (tid) fx.focus(tid);
 }
