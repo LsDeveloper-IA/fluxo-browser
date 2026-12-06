@@ -20,8 +20,13 @@ export function commands() {
     { label: 'Copiar endereço', key: MOD + SHIFT + 'C', hide: !t, run: () => { window.fluxo.copyText(t.url); A.showToast('Endereço copiado'); } },
     { label: 'Arquivar aba', key: MOD + 'W', hide: !t, run: () => A.archiveTab(tid) },
     { label: 'Arquivar abas de hoje', key: MOD + SHIFT + 'K', hide: !sp.items.length, run: () => A.archiveToday() },
-    { label: 'Reabrir última arquivada', key: MOD + SHIFT + 'T', hide: !A.d().archive.length, run: () => A.restoreLast() },
+    { label: 'Reabrir aba fechada', key: MOD + SHIFT + 'T', hide: !A.d().archive.some((a) => !a.auto), run: () => A.restoreLast() },
     { label: 'Abrir arquivo', run: () => A.openOverlay({ type: 'archive' }) },
+    { label: 'Histórico', key: MOD + 'Y', run: () => A.openOverlay({ type: 'history' }) },
+    { label: 'Downloads', key: MOD + SHIFT + 'J', run: () => A.openOverlay({ type: 'downloads' }) },
+    { label: 'Aumentar zoom deste site', key: MOD + '+', hide: !t, run: () => window.__fluxoZoom?.(1) },
+    { label: 'Diminuir zoom deste site', key: MOD + '-', hide: !t, run: () => window.__fluxoZoom?.(-1) },
+    { label: `Zoom normal (está em ${Math.round(A.zoomOf(t?.url) * 100)}%)`, key: MOD + '0', hide: !t || A.zoomOf(t.url) === 1, run: () => window.__fluxoZoom?.(0) },
     { label: 'Buscar na página', key: MOD + 'F', hide: !t, run: () => A.openOverlay({ type: 'find' }) },
     { label: A.d().sidebarHidden ? 'Mostrar barra lateral' : 'Esconder barra lateral', key: MOD + 'S', run: () => A.toggleSidebar() },
     ...A.d().spaces.map((x, i) => ({ label: 'Ir para o Space ' + x.name, key: i < 9 ? MOD + (i + 1) : '', hide: x.id === sp.id, kind: 'Space', run: () => A.goSpace(x.id) })),
@@ -31,6 +36,7 @@ export function commands() {
     { label: 'Importar do Dia, Arc ou Chrome…', run: () => A.openOverlay({ type: 'import' }) },
     { label: A.profileOf(sp).adblock ? 'Desligar bloqueador de anúncios neste perfil' : 'Ligar bloqueador de anúncios neste perfil', run: () => A.setAdblock(sp.profileId, !A.profileOf(sp).adblock) },
     { label: 'Novo Space', run: () => A.openOverlay({ type: 'space', mode: 'new' }) },
+    { label: 'Tornar o Fluxo o navegador padrão', run: () => window.fluxo.makeDefaultBrowser() },
     { label: `Editar Space “${sp.name}”`, run: () => A.openOverlay({ type: 'space', mode: 'edit', id: sp.id }) },
     { label: 'Ferramentas do desenvolvedor da página', key: MOD + ALT + 'I', hide: !t, run: () => window.__fluxoDevtools?.(tid) },
   ];
@@ -98,6 +104,9 @@ export function suggestions(mode, query) {
   }
   const hist = (A.d().history[prof.id] || []).filter((h) => !seen.has(h.url) && matches(q, h.title, h.url)).slice(0, 4);
   for (const h of hist) out.push({ kind: 'Histórico', label: h.title || prettyUrl(h.url), sub: prettyUrl(h.url), run: primaryAction(mode, h.url) });
+  if (mode !== 'pane' && hist.length) {
+    out.push({ kind: 'Histórico', label: `Ver todo o histórico com “${q}”`, key: MOD + 'Y', run: () => A.openOverlay({ type: 'history', query: q }) });
+  }
 
   if (mode !== 'pane') {
     const arch = A.d().archive.filter((a) => matches(q, a.title, a.url)).slice(0, 2);

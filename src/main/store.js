@@ -11,16 +11,26 @@ class Store {
     this.pending = null;
   }
 
+  // Se o arquivo principal estiver corrompido (queda de energia, disco cheio),
+  // usa a cópia de segurança feita na última abertura que deu certo.
   load() {
-    try {
-      return JSON.parse(fs.readFileSync(this.file, 'utf8'));
-    } catch {
-      return null;
+    for (const file of [this.file, this.file + '.bak']) {
+      try {
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (file === this.file && !this.backedUp) {
+          this.backedUp = true;
+          try { fs.copyFileSync(this.file, this.file + '.bak'); } catch { /* sem cópia */ }
+        }
+        this.last = data;
+        return data;
+      } catch { /* tenta o próximo */ }
     }
+    return null;
   }
 
   save(data) {
     this.pending = data;
+    this.last = data;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), 400);
   }

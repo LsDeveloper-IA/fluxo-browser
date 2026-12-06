@@ -11,12 +11,91 @@
   },
   "license": "UNLICENSED",
   "devDependencies": {
-    "electron": "^45.6.1"
+    "electron": "^45.6.1",
+    "electron-builder": "^26.0.0"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
     "electron-chrome-extensions": "^4.10.0",
     "electron-chrome-web-store": "^0.13.0",
     "htm": "^3.1.1"
+  },
+  "author": "Lucas",
+  "build": {
+    "appId": "dev.lsdeveloper.fluxo",
+    "productName": "Fluxo",
+    "copyright": "© 2026 Fluxo",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "node_modules/htm/**/*",
+      "package.json"
+    ],
+    "protocols": [
+      {
+        "name": "Web",
+        "schemes": [
+          "http",
+          "https"
+        ],
+        "role": "Viewer"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Página da web",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.html",
+              "public.xhtml"
+            ]
+          }
+        ],
+        "NSCameraUsageDescription": "Sites abertos no Fluxo podem pedir para usar a câmera.",
+        "NSMicrophoneUsageDescription": "Sites abertos no Fluxo podem pedir para usar o microfone.",
+        "NSLocationUsageDescription": "Sites abertos no Fluxo podem pedir sua localização."
+      }
+    },
+    "dmg": {
+      "title": "Fluxo ${version}",
+      "artifactName": "Fluxo-${version}-${arch}.dmg"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Fluxo-Setup-${version}.exe",
+      "include": "build/installer.nsh",
+      "shortcutName": "Fluxo"
+    }
   }
 }

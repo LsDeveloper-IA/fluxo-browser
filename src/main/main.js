@@ -4,6 +4,7 @@
 const {
   app, BrowserWindow, Menu, MenuItem, ipcMain, webContents, session, clipboard, shell, nativeTheme,
 } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { Store } = require('./store');
 const extensions = require('./extensions');
@@ -15,6 +16,69 @@ const isWin = process.platform === 'win32';
 const PARTITION_PREFIX = 'persist:fluxo-';
 
 app.setName('Fluxo');
+
+// ---------- Links vindos de outros apps ----------
+// O Fluxo pode ser o navegador padrão. Links de outros apps chegam:
+// - no Mac, pelo evento 'open-url' (pode vir antes da janela existir);
+// - no Windows/Linux, como argumento do processo (na primeira abertura) ou
+//   pela segunda instância, que só repassa o link e fecha.
+// Os links ficam numa fila até a interface avisar que está pronta.
+const pendingLinks = [];
+let uiReady = false;
+
+function linkFromArg(arg) {
+  if (typeof arg !== 'string') return null;
+  return /^https?:\/\//i.test(arg) ? arg : null;
+}
+
+function handleExternalLink(url) {
+  if (!url) return;
+  if (!uiReady || !win || win.isDestroyed()) {
+    pendingLinks.push(url);
+    if (app.isReady() && !win) createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.webContents.send('external-url', url);
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const links = argv.map(linkFromArg).filter(Boolean);
+    if (links.length) links.forEach(handleExternalLink);
+    else if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  });
+}
+app.on('open-url', (event, url) => { event.preventDefault(); handleExternalLink(url); });
+// O Mac só lista como navegador quem também abre arquivos HTML. Por segurança
+// as páginas não carregam arquivos locais, então por ora só trazemos a janela.
+app.on('open-file', (event) => { event.preventDefault(); if (win) win.show(); });
+if (!isMac) process.argv.slice(1).map(linkFromArg).filter(Boolean).forEach((u) => pendingLinks.push(u));
+
+// ---------- Navegador padrão ----------
+// Em desenvolvimento (npm start) o registro aponta para o Electron com o
+// caminho do projeto; no app instalado, para o próprio Fluxo.
+function protocolArgs() {
+  return process.defaultApp && process.argv.length >= 2 ? [process.execPath, [path.resolve(process.argv[1])]] : [];
+}
+function isDefaultBrowser() {
+  return ['http', 'https'].every((p) => app.isDefaultProtocolClient(p, ...protocolArgs()));
+}
+function makeDefaultBrowser() {
+  if (isWin) {
+    // No Windows 10/11 o próprio sistema precisa confirmar: abrimos a tela
+    // de aplicativos padrão já no Fluxo (registrado pelo instalador).
+    shell.openExternal('ms-settings:defaultapps?registeredAppUser=Fluxo').catch(() => shell.openExternal('ms-settings:defaultapps'));
+    return;
+  }
+  // No Mac, o sistema mostra um aviso pedindo para confirmar a troca.
+  for (const p of ['http', 'https']) app.setAsDefaultProtocolClient(p, ...protocolArgs());
+}
 
 // Alguns sites recusam o "Electron" no user agent (ex.: login do Google).
 // Usamos o user agent do Chromium puro.
@@ -40,6 +104,10 @@ const SHORTCUTS = [
   { id: 'favorite-tab', label: 'Favoritar aba', key: 'd', shift: true },
   { id: 'copy-url', label: 'Copiar endereço', key: 'c', shift: true },
   { id: 'find', label: 'Buscar na página', key: 'f' },
+  { id: 'find-next', label: 'Próximo resultado', key: 'g' },
+  { id: 'find-prev', label: 'Resultado anterior', key: 'g', shift: true },
+  { id: 'history', label: 'Histórico', key: 'y' },
+  { id: 'downloads', label: 'Downloads', key: 'j', shift: true },
   { id: 'reload', label: 'Recarregar', key: 'r' },
   { id: 'back', label: 'Voltar', key: '[' },
   { id: 'forward', label: 'Avançar', key: ']' },
@@ -84,6 +152,75 @@ function matchShortcut(input) {
 // ---------- Janela ----------
 let win = null;
 const store = new Store(app.getPath('userData'));
+const winStore = new Store(app.getPath('userData'), 'fluxo-window.json');
+
+// ---------- Sessão: histórico de cada aba ----------
+// O estado das abas (Spaces, fixadas, split) é salvo pela interface. Aqui
+// guardamos o que só o Chromium sabe: o Voltar/Avançar de cada aba, a posição
+// de rolagem e o que estava digitado nos formulários. Ao reabrir o app, a aba
+// volta exatamente onde estava.
+const navStore = new Store(app.getPath('userData'), 'fluxo-tabs.json');
+const navData = navStore.load() || {};
+const guestTabs = new Map(); // webContents id -> tabId
+const attachQueue = [];
+const NAV_MAX_ENTRIES = 30;
+const NAV_MAX_STATE = 64 * 1024;
+// Endereço inicial que a interface dá a cada página: diz qual é a aba, o
+// endereço e se ela deve voltar com o histórico salvo.
+const TAB_SRC = /^about:blank#fluxo-tab=([\w-]+)&r=([01])&url=(.*)$/;
+const scrolls = new Map(); // tabId -> posição de rolagem da página atual
+let quitting = false;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Lê a rolagem num "mundo isolado": a página não vê nem interfere.
+async function captureScroll() {
+  await Promise.all([...guestTabs].map(async ([wcId, tid]) => {
+    const wc = webContents.fromId(wcId);
+    if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+    try {
+      const y = await Promise.race([wc.executeJavaScriptInIsolatedWorld(1999, [{ code: 'Math.round(scrollY)' }]), wait(500)]);
+      if (typeof y === 'number') scrolls.set(tid, { y, url: wc.getURL() });
+    } catch { /* página fechando */ }
+  }));
+}
+
+function restoreScroll(guest, y) {
+  if (!(y > 0)) return;
+  const go = () => {
+    if (guest.isDestroyed()) return;
+    guest.executeJavaScriptInIsolatedWorld(1999, [{ code: `scrollY < ${y} - 4 && scrollTo(0, ${y})` }]).catch(() => {});
+  };
+  go();
+  // Páginas que montam o conteúdo depois do carregamento: tenta de novo.
+  setTimeout(go, 700);
+  setTimeout(go, 2000);
+}
+
+function captureNav() {
+  const live = new Set(Object.keys(store.last?.tabs || {}));
+  for (const [wcId, tid] of guestTabs) {
+    const wc = webContents.fromId(wcId);
+    if (!wc || wc.isDestroyed()) { guestTabs.delete(wcId); continue; }
+    try {
+      const h = wc.navigationHistory;
+      let entries = h.getAllEntries();
+      let index = h.getActiveIndex();
+      if (!entries.length || index < 0) continue;
+      const start = Math.max(0, Math.min(index - NAV_MAX_ENTRIES + 5, entries.length - NAV_MAX_ENTRIES));
+      entries = entries.slice(start, start + NAV_MAX_ENTRIES).map((e) => ({
+        url: e.url, title: e.title, ...(e.pageState && e.pageState.length <= NAV_MAX_STATE ? { pageState: e.pageState } : {}),
+      }));
+      index -= start;
+      const sc = scrolls.get(tid);
+      const scroll = sc && sc.url === wc.getURL() ? sc.y : 0;
+      if (entries.every((e) => /^https?:/i.test(e.url) || e.url.startsWith('about:'))) navData[tid] = { entries, index, scroll };
+    } catch { /* página fechando */ }
+  }
+  // Abas que não existem mais saem do arquivo.
+  if (live.size) for (const tid of Object.keys(navData)) if (!live.has(tid)) delete navData[tid];
+  navStore.save(navData);
+}
+setInterval(() => captureScroll().finally(captureNav), 15 * 1000).unref?.();
 
 function sendCmd(id, arg) {
   if (win && !win.isDestroyed()) win.webContents.send('cmd', id, arg);
@@ -99,6 +236,8 @@ function buildMenu() {
       submenu: [
         { role: 'about', label: 'Sobre o Fluxo' },
         { type: 'separator' },
+        { label: 'Tornar o Fluxo o navegador padrão', click: () => makeDefaultBrowser() },
+        { type: 'separator' },
         { role: 'hide', label: 'Ocultar Fluxo' },
         { role: 'hideOthers', label: 'Ocultar outros' },
         { role: 'unhide', label: 'Mostrar tudo' },
@@ -113,7 +252,11 @@ function buildMenu() {
         byId('archive-tab'), byId('restore-last'), byId('archive-today'),
         { label: 'Abrir arquivo', click: () => sendCmd('open-archive') },
         { label: 'Novo Space', click: () => sendCmd('new-space') },
-        ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit', label: 'Sair' }]),
+        ...(isMac ? [] : [
+          { type: 'separator' },
+          { label: 'Tornar o Fluxo o navegador padrão', click: () => makeDefaultBrowser() },
+          { type: 'separator' }, { role: 'quit', label: 'Sair' },
+        ]),
       ],
     },
     {
@@ -122,13 +265,13 @@ function buildMenu() {
         { role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' }, { type: 'separator' },
         { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' },
         { role: 'selectAll', label: 'Selecionar tudo' }, { type: 'separator' },
-        byId('find'), byId('copy-url'),
+        byId('find'), byId('find-next'), byId('find-prev'), byId('copy-url'),
       ],
     },
     {
       label: 'Visualizar',
       submenu: [
-        byId('toggle-sidebar'), byId('split'), { type: 'separator' },
+        byId('toggle-sidebar'), byId('split'), byId('history'), byId('downloads'), { type: 'separator' },
         byId('reload'), byId('back'), byId('forward'), { type: 'separator' },
         byId('zoom-in'), byId('zoom-out'), byId('zoom-reset'), { type: 'separator' },
         { role: 'togglefullscreen', label: 'Tela cheia' },
@@ -162,11 +305,53 @@ function placeLights() {
   try { win.setWindowButtonPosition(LIGHTS); } catch { /* versão sem suporte */ }
 }
 
+// Tamanho e posição da janela voltam como estavam. Se o monitor onde ela
+// estava sumiu, abre no tamanho salvo, centralizada no monitor principal.
+function savedBounds() {
+  const b = winStore.load();
+  if (!b || !(b.width > 300) || !(b.height > 300)) return { width: 1440, height: 900 };
+  const fits = typeof b.x === 'number' && screen.getAllDisplays().some(({ workArea: a }) => (
+    b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 20 && b.y < a.y + a.height - 80));
+  return fits ? b : { width: b.width, height: b.height, maximized: b.maximized, fullscreen: b.fullscreen };
+}
+
+function trackBounds(initial) {
+  let normal = 'x' in initial ? initial : win.getBounds();
+  const save = () => {
+    if (!win || win.isDestroyed()) return;
+    const max = win.isMaximized();
+    const full = win.isFullScreen();
+    // Maximizada ou em tela cheia: guarda o tamanho "normal" para quando sair.
+    if (!max && !full && !win.isMinimized()) normal = win.getBounds();
+    const b = normal;
+    winStore.save({ x: b.x, y: b.y, width: b.width, height: b.height, maximized: max, fullscreen: full });
+  };
+  for (const ev of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(ev, save);
+  // Fechar a janela: lê a rolagem das abas antes (no máximo 0,7 s). Ao sair
+  // do app isso já foi feito no before-quit.
+  let closing = false;
+  win.on('close', (e) => {
+    save();
+    winStore.flush();
+    if (closing || quitting) { captureNav(); navStore.flush(); return; }
+    e.preventDefault();
+    closing = true;
+    const w = win;
+    Promise.race([captureScroll(), wait(700)]).finally(() => {
+      captureNav();
+      navStore.flush();
+      if (!w.isDestroyed()) w.close();
+    });
+  });
+}
+
 function createWindow() {
   nativeTheme.themeSource = 'light';
+  const bounds = savedBounds();
   win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    ...('x' in bounds ? { x: bounds.x, y: bounds.y } : {}),
+    width: bounds.width,
+    height: bounds.height,
     minWidth: 760,
     minHeight: 520,
     show: false,
@@ -186,7 +371,12 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (bounds.maximized) win.maximize();
+    win.show();
+    if (bounds.fullscreen) win.setFullScreen(true);
+  });
+  trackBounds(bounds);
   win.on('closed', () => { win = null; });
   for (const ev of ['show', 'focus', 'blur', 'resize', 'leave-full-screen']) win.on(ev, placeLights);
   win.on('enter-full-screen', () => win.webContents.send('fullscreen', true));
@@ -202,6 +392,21 @@ function createWindow() {
     // Liga as extensões do perfil antes da primeira página dele carregar.
     extensions.ensure(params.partition.slice(PARTITION_PREFIX.length));
     if (params.src && /^(file|javascript):/i.test(params.src)) params.src = 'about:blank';
+  });
+  // Chega na mesma ordem do will-attach-webview: liga a página à aba e, se
+  // for o caso, devolve o histórico salvo (Voltar/Avançar, rolagem).
+  win.webContents.on('did-attach-webview', (_e, guest) => {
+    const job = attachQueue.shift();
+    if (!job) return;
+    guestTabs.set(guest.id, job.tid);
+    guest.once('destroyed', () => guestTabs.delete(guest.id));
+    if (job.restore) {
+      const { entries, index, scroll } = job.restore;
+      guest.navigationHistory.restore({ entries, index }).then(() => restoreScroll(guest, scroll)).catch(() => {
+        const last = job.restore.entries[job.restore.index];
+        if (last && guest.getURL() === '') guest.loadURL(last.url).catch(() => {});
+      });
+    }
   });
 
   // A própria interface nunca navega para fora.
@@ -246,6 +451,7 @@ app.on('web-contents-created', (_e, contents) => {
         { label: 'Abrir link em nova aba', click: send('open-link', { url: params.linkURL }) },
         { label: 'Abrir link em split view', click: send('open-link-split', { url: params.linkURL }) },
         { label: 'Copiar link', click: () => clipboard.writeText(params.linkURL) },
+        { label: 'Baixar link', click: () => contents.downloadURL(params.linkURL) },
         { type: 'separator' },
       );
     }
@@ -253,6 +459,7 @@ app.on('web-contents-created', (_e, contents) => {
       items.push(
         { label: 'Abrir imagem em nova aba', click: send('open-link', { url: params.srcURL }) },
         { label: 'Copiar imagem', click: () => contents.copyImageAt(params.x, params.y) },
+        { label: 'Salvar imagem em Downloads', click: () => contents.downloadURL(params.srcURL) },
         { type: 'separator' },
       );
     }
@@ -283,9 +490,109 @@ app.on('web-contents-created', (_e, contents) => {
   });
 });
 
+// ---------- Downloads ----------
+// Tudo vai direto para a pasta Downloads, sem janela de "Salvar como". Nome
+// repetido ganha " (1)", " (2)"... O progresso aparece na barra lateral e no
+// ícone do app (Dock no Mac, barra de tarefas no Windows).
+const downloads = new Map(); // id -> { item, info }
+const reserved = new Set();
+let dlSeq = 0;
+
+function safeName(name) {
+  const n = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim();
+  return n.slice(0, 180) || 'download';
+}
+
+function uniquePath(dir, name) {
+  const ext = path.extname(name);
+  const base = name.slice(0, name.length - ext.length);
+  for (let i = 0; i < 1000; i++) {
+    const file = path.join(dir, i ? `${base} (${i})${ext}` : name);
+    if (!reserved.has(file) && !fs.existsSync(file)) return file;
+  }
+  return path.join(dir, `${base} ${Date.now()}${ext}`);
+}
+
+function updateProgressBar() {
+  if (!win || win.isDestroyed()) return;
+  let got = 0;
+  let total = 0;
+  let active = 0;
+  for (const { item } of downloads.values()) {
+    if (item.getState() !== 'progressing') continue;
+    active++;
+    got += item.getReceivedBytes();
+    total += item.getTotalBytes();
+  }
+  if (!active) win.setProgressBar(-1);
+  else win.setProgressBar(total > 0 ? Math.min(1, got / total) : 2); // 2 = indeterminado
+}
+
+function attachDownloads(s) {
+  s.on('will-download', (_e, item) => {
+    const id = 'd' + Date.now().toString(36) + (dlSeq++).toString(36);
+    const file = uniquePath(app.getPath('downloads'), safeName(item.getFilename()));
+    reserved.add(file);
+    item.setSavePath(file);
+    const info = {
+      id, url: item.getURL(), name: path.basename(file), path: file, at: Date.now(),
+      state: 'progressing', paused: false, received: 0, total: item.getTotalBytes(),
+    };
+    downloads.set(id, { item, info });
+    const send = () => {
+      info.received = item.getReceivedBytes();
+      info.total = item.getTotalBytes();
+      info.paused = item.isPaused();
+      if (win && !win.isDestroyed()) win.webContents.send('download', { ...info });
+      updateProgressBar();
+    };
+    let last = 0;
+    item.on('updated', (_ev, state) => {
+      info.state = state === 'interrupted' ? 'progressing' : state;
+      const now = Date.now();
+      if (now - last < 200) return;
+      last = now;
+      send();
+    });
+    item.once('done', (_ev, state) => {
+      info.state = state; // completed | cancelled | interrupted
+      reserved.delete(file);
+      send();
+      downloads.delete(id);
+      updateProgressBar();
+      if (state === 'completed' && isMac && app.dock) app.dock.downloadFinished(file);
+    });
+    send();
+  });
+}
+app.on('session-created', attachDownloads);
+
+ipcMain.on('download:action', (_e, id, action) => {
+  const d = downloads.get(id);
+  if (!d) return;
+  if (action === 'cancel') d.item.cancel();
+  if (action === 'pause') d.item.pause();
+  if (action === 'resume' && d.item.canResume()) d.item.resume();
+});
+// Só abre arquivos que o próprio Fluxo baixou para a pasta Downloads.
+const inDownloads = (p) => typeof p === 'string' && path.resolve(p).startsWith(path.resolve(app.getPath('downloads')) + path.sep);
+ipcMain.handle('download:open', async (_e, p) => {
+  if (!inDownloads(p) || !fs.existsSync(p)) return false;
+  return (await shell.openPath(p)) === '';
+});
+ipcMain.handle('download:show', (_e, p) => {
+  if (!inDownloads(p)) return false;
+  if (fs.existsSync(p)) { shell.showItemInFolder(p); return true; }
+  shell.openPath(app.getPath('downloads'));
+  return false;
+});
+ipcMain.on('download:folder', () => shell.openPath(app.getPath('downloads')));
+ipcMain.handle('download:exists', (_e, paths) => (Array.isArray(paths) ? paths.map((p) => inDownloads(p) && fs.existsSync(p)) : []));
+
 // ---------- IPC ----------
 ipcMain.handle('state:load', () => store.load());
 ipcMain.on('state:save', (_e, data) => store.save(data));
+ipcMain.on('state:save-now', (_e, data) => { store.save(data); store.flush(); });
 
 ipcMain.handle('menu:popup', (_e, items) => new Promise((resolve) => {
   let chosen = null;
@@ -363,6 +670,15 @@ ipcMain.handle('import:run', (_e, opts) => importer.run(opts || {}, { extensions
 
 ipcMain.handle('app:info', () => ({ platform: process.platform, version: app.getVersion(), partitionPrefix: PARTITION_PREFIX }));
 
+// A interface carregou o estado e já pode abrir os links que chegaram antes.
+ipcMain.on('ui:ready', () => {
+  uiReady = true;
+  const links = pendingLinks.splice(0);
+  for (const url of links) win.webContents.send('external-url', url);
+});
+ipcMain.handle('browser:is-default', () => isDefaultBrowser());
+ipcMain.on('browser:make-default', () => makeDefaultBrowser());
+
 // ---------- Ciclo de vida ----------
 app.whenReady().then(() => {
   extensions.setup({ getWindow: () => win, send: (ch, arg) => { if (win && !win.isDestroyed()) win.webContents.send(ch, arg); } });
@@ -371,7 +687,18 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
-app.on('before-quit', () => store.flush());
+// Ao sair, lê a rolagem de cada aba antes de fechar (no máximo 0,7 s).
+app.on('before-quit', (e) => {
+  store.flush();
+  if (quitting) return;
+  e.preventDefault();
+  quitting = true;
+  Promise.race([captureScroll(), wait(700)]).finally(() => {
+    captureNav();
+    navStore.flush();
+    app.quit();
+  });
+});
 app.on('window-all-closed', () => {
   store.flush();
   if (!isMac) app.quit();
