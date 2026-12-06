@@ -18,6 +18,21 @@ const PARTITION_PREFIX = 'persist:fluxo-';
 
 app.setName('Fluxo');
 
+// Um erro solto no processo principal (ex.: o programa auxiliar de uma
+// extensão fecha no meio da conversa) não pode derrubar o app nem abrir o
+// diálogo de erro do Electron. Fica registrado em <Logs>/Fluxo/erros.log.
+function logError(kind, err) {
+  const line = `[${new Date().toISOString()}] ${kind}: ${(err && err.stack) || err}\n`;
+  console.error('[fluxo]', line.trim());
+  try {
+    const file = path.join(app.getPath('logs'), 'erros.log');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, line);
+  } catch { /* sem onde gravar */ }
+}
+process.on('uncaughtException', (err) => logError('uncaughtException', err));
+process.on('unhandledRejection', (reason) => logError('unhandledRejection', reason));
+
 // ---------- Links vindos de outros apps ----------
 // O Fluxo pode ser o navegador padrão. Links de outros apps chegam:
 // - no Mac, pelo evento 'open-url' (pode vir antes da janela existir);
