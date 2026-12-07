@@ -76,7 +76,7 @@ export function App({ layer }) {
       if (!el) continue;
       el.getAnimations().forEach((a) => a.cancel());
       el.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }],
-        { duration: 420, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+        { duration: 150, easing: 'cubic-bezier(.16, 1, .3, 1)' });
     }
   }, [D.sidebarHidden]);
 
@@ -141,7 +141,7 @@ function Sidebar() {
       <${Favorites} prof=${prof} />
 
       <div class="side-scroll">
-        <div class=${'space-pane slide-' + (A.rt.slide > 0 ? 'r' : A.rt.slide < 0 ? 'l' : 'n')} key=${sp.id}>
+        <div class="space-pane" key=${sp.id}>
           <${PinnedSection} sp=${sp} />
           <${TodaySection} sp=${sp} />
         </div>
@@ -1102,7 +1102,7 @@ function Welcome() {
       A.closeOverlay();
       if (thenImport && source) A.openOverlay({ type: 'import' });
       else if (!A.space().view) { A.rt.inlineFocus++; A.commit({ save: false }); }
-    }, 380);
+    }, 120);
   };
   const go = (n) => setStep(Math.max(0, Math.min(WELCOME_STEPS - 1, n)));
   const next = () => (step === WELCOME_STEPS - 1 ? finish() : go(step + 1));

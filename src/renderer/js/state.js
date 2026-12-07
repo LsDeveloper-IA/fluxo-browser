@@ -129,7 +129,6 @@ export const rt = {
   dlUnseen: false, // download novo ainda não visto: pontinho no ícone
   loading: {}, // tabId -> bool
   nav: {}, // tabId -> { back, forward }
-  slide: 0, // direção da animação ao trocar de Space
   toast: null,
   fullscreen: false,
   peek: false,
@@ -140,17 +139,25 @@ export const rt = {
 const listeners = new Set();
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 let saveTimer = null;
+// Gravar copia o estado inteiro (histórico incluído) para o processo
+// principal, o que pode levar alguns milissegundos. Por isso nunca acontece
+// no meio de uma ação: espera 1 s sem mudanças e um momento ocioso.
+const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 0));
+const cancelIdle = window.cancelIdleCallback || clearTimeout;
+let idleSave = 0;
 export function commit({ save = true } = {}) {
   listeners.forEach((fn) => fn());
   if (save) {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveNow(false), 150);
+    cancelIdle(idleSave);
+    saveTimer = setTimeout(() => { idleSave = idle(() => saveNow(false), { timeout: 3000 }); }, 1000);
   }
 }
 
 // immediate: grava no disco na hora (ao fechar a janela, por exemplo).
 export function saveNow(immediate = true) {
   clearTimeout(saveTimer);
+  cancelIdle(idleSave);
   S.data.savedAt = Date.now();
   if (immediate) window.fluxo?.saveStateNow(S.data);
   else window.fluxo?.saveState(S.data);
@@ -651,9 +658,6 @@ export function dropEmptyPane() {
 
 // ---------- Spaces ----------
 function setCurrentSpace(id) {
-  const from = S.data.spaces.findIndex((x) => x.id === S.data.current);
-  const to = S.data.spaces.findIndex((x) => x.id === id);
-  rt.slide = to > from ? 1 : -1;
   S.data.current = id;
 }
 

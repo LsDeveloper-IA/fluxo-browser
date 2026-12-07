@@ -9,7 +9,6 @@ export class WebviewLayer {
     this.root = root;
     this.events = events; // { title, favicon, navigate, loading, nav, found, ready }
     this.views = new Map(); // tabId -> { wrap, wv, wcId, ready }
-    this.raf = 0;
     // Abas que vieram do disco ao abrir o app: na primeira vez que carregam,
     // voltam com o histórico salvo (Voltar/Avançar e rolagem).
     this.restorable = new Set();
@@ -107,8 +106,10 @@ export class WebviewLayer {
   destroy(tid) {
     const v = this.views.get(tid);
     if (!v) return;
-    v.wrap.remove();
     this.views.delete(tid);
+    // Some na hora; desmontar a página (caro) fica para depois do quadro.
+    v.wrap.style.visibility = 'hidden';
+    requestAnimationFrame(() => setTimeout(() => v.wrap.remove(), 0));
   }
 
   navigate(tid, url) {
@@ -127,40 +128,57 @@ export class WebviewLayer {
 
   focus(tid) {
     const v = this.views.get(tid);
-    if (v) requestAnimationFrame(() => v.wv.focus());
+    // A página ainda vai nascer (ver sync): recebe o foco assim que existir.
+    if (!v) { this.pendingFocus = tid; return; }
+    this.pendingFocus = null;
+    requestAnimationFrame(() => v.wv.focus());
   }
 
   // Posiciona as páginas sobre os slots visíveis; o resto fica escondido.
-  sync(ensureFor = this.ensureFor) {
+  // Roda a cada renderização, então precisa ser barato: primeiro só lê as
+  // medidas (um único cálculo de layout), depois só escreve o que mudou.
+  // Ler e escrever alternado forçaria o navegador a recalcular o layout
+  // várias vezes no mesmo quadro.
+  sync(ensureFor = this.ensureFor, createNow = false) {
     const base = this.root.getBoundingClientRect();
-    const shown = new Set();
+    const place = [];
     document.querySelectorAll('.slot[data-tab]').forEach((slot) => {
       const tid = slot.dataset.tab;
-      const v = this.views.get(tid) || ensureFor(tid);
-      if (!v) return;
       const r = slot.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return;
-      shown.add(tid);
-      const s = v.wrap.style;
-      s.transform = `translate(${Math.round(r.left - base.left)}px, ${Math.round(r.top - base.top)}px)`;
-      s.width = Math.round(r.width) + 'px';
-      s.height = Math.round(r.height) + 'px';
-      s.borderRadius = getComputedStyle(slot).borderRadius;
-      if (!v.shown) { v.wrap.classList.add('shown'); v.shown = true; }
+      place.push({ tid, slot, r });
     });
+    const shown = new Set();
+    const missing = [];
+    for (const { tid, slot, r } of place) {
+      const v = this.views.get(tid) || (createNow ? ensureFor(tid) : null);
+      // Criar uma página custa vários milissegundos. A interface responde
+      // primeiro (a lista e o slot mudam neste quadro) e a página nasce logo
+      // depois que esse quadro aparece na tela.
+      if (!v) { if (!createNow) missing.push(tid); continue; }
+      shown.add(tid);
+      const x = Math.round(r.left - base.left);
+      const y = Math.round(r.top - base.top);
+      const w = Math.round(r.width);
+      const h = Math.round(r.height);
+      const s = v.wrap.style;
+      if (v.x !== x || v.y !== y) { v.x = x; v.y = y; s.transform = `translate(${x}px, ${y}px)`; }
+      if (v.w !== w) { v.w = w; s.width = w + 'px'; }
+      if (v.h !== h) { v.h = h; s.height = h + 'px'; }
+      if (v.slot !== slot) { v.slot = slot; s.borderRadius = getComputedStyle(slot).borderRadius; }
+      if (!v.shown) { v.wrap.classList.add('shown'); v.shown = true; }
+    }
     for (const [tid, v] of this.views) {
       if (!shown.has(tid) && v.shown) { v.wrap.classList.remove('shown'); v.shown = false; }
     }
-  }
-
-  // Durante animações de layout, reposiciona a cada quadro por um tempo.
-  follow(ensureFor = this.ensureFor, ms = 450) {
-    const until = performance.now() + ms;
-    cancelAnimationFrame(this.raf);
-    const step = () => {
-      this.sync(ensureFor);
-      if (performance.now() < until) this.raf = requestAnimationFrame(step);
-    };
-    step();
+    if (missing.length && !this.creating) {
+      this.creating = true;
+      requestAnimationFrame(() => setTimeout(() => {
+        this.creating = false;
+        // Cria só as que ainda estão à vista (a pessoa pode ter trocado de novo).
+        this.sync(ensureFor, true);
+        if (this.pendingFocus && this.views.has(this.pendingFocus)) this.focus(this.pendingFocus);
+      }, 0));
+    }
   }
 }
