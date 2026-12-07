@@ -1,0 +1,95 @@
+# Uma etapa da build do Helium (chamada várias vezes por helium.yml).
+# O GitHub mata qualquer job em 6 h e uma build do Chromium leva mais que isso
+# no runner grátis, então cada etapa compila o que der, guarda o estado como
+# artifact e a próxima continua de onde parou.
+name: Helium (etapa)
+
+on:
+  workflow_call:
+    inputs:
+      etapa:
+        type: number
+        required: true
+      ref:
+        type: string
+        required: true
+    outputs:
+      pronto:
+        value: ${{ jobs.etapa.outputs.pronto }}
+
+jobs:
+  etapa:
+    runs-on: macos-15
+    timeout-minutes: 355
+    outputs:
+      pronto: ${{ steps.compilar.outputs.pronto }}
+    env:
+      ETAPA: ${{ inputs.etapa }}
+      HELIUM_DIR: /Users/runner/helium
+    steps:
+      - name: Marcar início
+        id: inicio
+        run: |
+          echo "JOB_INICIO=$(date +%s)" >> "$GITHUB_ENV"
+          echo "anterior=$(( ETAPA - 1 ))" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Preparar máquina
+        run: chromium/ci/preparar-maquina.sh
+
+      - name: Baixar fontes e configurar (etapa 1)
+        if: inputs.etapa == 1
+        run: chromium/ci/fontes.sh "${{ inputs.ref }}"
+
+      - name: Baixar estado da etapa anterior
+        if: inputs.etapa > 1
+        uses: actions/download-artifact@v4
+        with:
+          name: helium-estado-${{ steps.inicio.outputs.anterior }}
+          path: ${{ runner.temp }}/estado
+      - name: Restaurar estado
+        if: inputs.etapa > 1
+        run: |
+          t0=$(date +%s)
+          mkdir -p "$HELIUM_DIR"
+          zstd -d -c --long=31 -T0 "$RUNNER_TEMP/estado/helium.tar.zst" | tar -x -C "$HELIUM_DIR"
+          rm -rf "$RUNNER_TEMP/estado"
+          echo "Restaurar estado: $(( ($(date +%s) - t0) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compilar
+        id: compilar
+        run: chromium/ci/compilar.sh
+
+      - name: Guardar estado para a próxima etapa
+        if: steps.compilar.outputs.pronto == 'false'
+        run: |
+          t0=$(date +%s)
+          mkdir -p "$RUNNER_TEMP/estado"
+          tar -c -C "$HELIUM_DIR" . | zstd -3 --long=31 -T0 -o "$RUNNER_TEMP/estado/helium.tar.zst"
+          echo "Estado: $(du -h "$RUNNER_TEMP/estado/helium.tar.zst" | cut -f1), compactado em $(( ($(date +%s) - t0) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Enviar estado
+        if: steps.compilar.outputs.pronto == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: helium-estado-${{ inputs.etapa }}
+          path: ${{ runner.temp }}/estado/helium.tar.zst
+          compression-level: 0
+          retention-days: 2
+
+      - name: Empacotar .dmg (assinatura ad-hoc)
+        if: steps.compilar.outputs.pronto == 'true'
+        working-directory: /Users/runner/helium/build/src
+        env:
+          OUT_DMG_PATH: /Users/runner/helium/build/helium-fluxo-fase0.dmg
+        run: |
+          ../../sign_and_package_app.sh
+          ls -lh "$OUT_DMG_PATH" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Enviar .dmg
+        if: steps.compilar.outputs.pronto == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: helium-mac-arm64
+          path: /Users/runner/helium/build/helium-fluxo-fase0.dmg
+          retention-days: 14

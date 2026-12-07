@@ -1,0 +1,78 @@
+# Fase 0 da migração para Chromium: compila o Helium SEM mudanças no runner
+# macOS grátis do GitHub para medir tempo, disco e custo. Não publica nada:
+# o .dmg fica só como artifact. Veja chromium/README.md.
+name: Helium na nuvem (fase 0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag ou branch do imputnet/helium-macos (vazio = última release)
+        required: false
+  push:
+    branches: [claude/project-thread-v0hp4a]
+    paths:
+      - chromium/**
+      - .github/workflows/helium*.yml
+
+concurrency:
+  group: helium-build
+  cancel-in-progress: true
+
+jobs:
+  versao:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PEDIDO: ${{ inputs.ref }}
+        run: |
+          ref="$PEDIDO"
+          if [ -z "$ref" ]; then
+            ref=$(gh api repos/imputnet/helium-macos/releases/latest --jq .tag_name)
+          fi
+          echo "Versão do Helium: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+  e1:
+    needs: versao
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 1, ref: "${{ needs.versao.outputs.ref }}" }
+  e2:
+    needs: [versao, e1]
+    if: needs.e1.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 2, ref: "${{ needs.versao.outputs.ref }}" }
+  e3:
+    needs: [versao, e2]
+    if: needs.e2.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 3, ref: "${{ needs.versao.outputs.ref }}" }
+  e4:
+    needs: [versao, e3]
+    if: needs.e3.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 4, ref: "${{ needs.versao.outputs.ref }}" }
+  e5:
+    needs: [versao, e4]
+    if: needs.e4.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 5, ref: "${{ needs.versao.outputs.ref }}" }
+  e6:
+    needs: [versao, e5]
+    if: needs.e5.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 6, ref: "${{ needs.versao.outputs.ref }}" }
+  e7:
+    needs: [versao, e6]
+    if: needs.e6.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 7, ref: "${{ needs.versao.outputs.ref }}" }
+  e8:
+    needs: [versao, e7]
+    if: needs.e7.outputs.pronto != 'true'
+    uses: ./.github/workflows/helium-etapa.yml
+    with: { etapa: 8, ref: "${{ needs.versao.outputs.ref }}" }
