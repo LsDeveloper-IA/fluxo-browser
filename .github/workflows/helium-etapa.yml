@@ -13,6 +13,9 @@ on:
       ref:
         type: string
         required: true
+      minutos:
+        type: number
+        required: true
     outputs:
       pronto:
         value: ${{ jobs.etapa.outputs.pronto }}
@@ -26,6 +29,7 @@ jobs:
     env:
       ETAPA: ${{ inputs.etapa }}
       HELIUM_DIR: /Users/runner/helium
+      MINUTOS_LIMITE: ${{ inputs.minutos }}
     steps:
       - name: Marcar início
         id: inicio

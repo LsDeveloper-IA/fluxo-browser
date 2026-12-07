@@ -9,6 +9,10 @@ on:
       ref:
         description: Tag ou branch do imputnet/helium-macos (vazio = última release)
         required: false
+      minutos:
+        description: Minutos de job até parar de compilar em cada etapa (teste curto = 45)
+        required: false
+        default: "290"
   push:
     branches: [claude/project-thread-v0hp4a]
     paths:
@@ -24,11 +28,14 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.ref.outputs.ref }}
+      minutos: ${{ steps.ref.outputs.minutos }}
     steps:
       - id: ref
         env:
           GH_TOKEN: ${{ github.token }}
           PEDIDO: ${{ inputs.ref }}
+          # Push: etapas curtas para testar a retomada. Voltar para 290 depois.
+          MINUTOS: ${{ inputs.minutos || '45' }}
         run: |
           ref="$PEDIDO"
           if [ -z "$ref" ]; then
@@ -36,43 +43,45 @@ jobs:
           fi
           echo "Versão do Helium: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "minutos=$MINUTOS" >> "$GITHUB_OUTPUT"
+          echo "Compila até o minuto $MINUTOS de cada etapa" | tee -a "$GITHUB_STEP_SUMMARY"
 
   e1:
     needs: versao
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 1, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 1, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e2:
     needs: [versao, e1]
     if: needs.e1.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 2, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 2, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e3:
     needs: [versao, e2]
     if: needs.e2.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 3, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 3, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e4:
     needs: [versao, e3]
     if: needs.e3.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 4, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 4, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e5:
     needs: [versao, e4]
     if: needs.e4.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 5, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 5, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e6:
     needs: [versao, e5]
     if: needs.e5.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 6, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 6, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e7:
     needs: [versao, e6]
     if: needs.e6.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 7, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 7, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }
   e8:
     needs: [versao, e7]
     if: needs.e7.outputs.pronto != 'true'
     uses: ./.github/workflows/helium-etapa.yml
-    with: { etapa: 8, ref: "${{ needs.versao.outputs.ref }}" }
+    with: { etapa: 8, ref: "${{ needs.versao.outputs.ref }}", minutos: "${{ fromJSON(needs.versao.outputs.minutos) }}" }

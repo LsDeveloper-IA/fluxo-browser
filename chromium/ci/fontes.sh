@@ -19,12 +19,13 @@ rm -rf "$_download_cache"
 
 {
   echo "## Fontes"
-  echo "Helium: \`$ref\` (Chromium $(cat helium-chromium/chromium_version.txt))"
+  echo "Helium: \`$ref\` (Chromium $(cat "$dir/helium-chromium/chromium_version.txt" 2>/dev/null || echo ?))"
   echo "Baixar + preparar fontes: $(( (t1 - t0) / 60 )) min · configurar: $(( (t2 - t1) / 60 )) min"
-  echo "Tamanho de build/src: $(du -sh build/src | cut -f1) · disco livre: $(df -h / | awk 'NR==2{print $4}')"
+  echo "Tamanho de build/src: $(du -sh "$dir/build/src" | cut -f1) · disco livre: $(df -h / | awk 'NR==2{print $4}')"
   echo
   echo '```'
   cat "$_out_dir/args.gn"
   echo '```'
 } | tee -a "$GITHUB_STEP_SUMMARY"
 echo "0" > "$dir/build/minutos_compilando.txt"
+cd "$dir"
