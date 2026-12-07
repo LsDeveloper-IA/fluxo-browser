@@ -60,7 +60,18 @@ export function timeAgo(ts) {
 
 // Busca simples e tolerante: todas as palavras precisam aparecer.
 // Ignora acentos e maiúsculas: "pag" acha "Página".
-const fold = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// O texto já preparado fica guardado: a cada tecla a busca passa por milhares
+// de itens do histórico e dos favoritos, e preparar de novo custaria caro.
+const foldCache = new Map();
+const fold = (t) => {
+  let f = foldCache.get(t);
+  if (f === undefined) {
+    f = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (foldCache.size > 20000) foldCache.clear();
+    foldCache.set(t, f);
+  }
+  return f;
+};
 export function matches(query, ...fields) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   const hay = fold(fields.filter(Boolean).join(' '));

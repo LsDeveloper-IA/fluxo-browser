@@ -363,9 +363,10 @@ function trackBounds(initial) {
   win.on('close', (e) => {
     save();
     winStore.flush();
-    if (closing || quitting) { captureNav(); navStore.flush(); return; }
+    if (closing || quitting) { captureNav(); navStore.flush(); store.flush(); return; }
     e.preventDefault();
     closing = true;
+    sendCmd('save-now');
     const w = win;
     Promise.race([captureScroll(), wait(700)]).finally(() => {
       captureNav();
@@ -772,6 +773,8 @@ app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
+  // A interface grava em momentos ociosos; pede a gravação pendente agora.
+  sendCmd('save-now');
   Promise.race([captureScroll(), wait(700)]).finally(() => {
     captureNav();
     navStore.flush();

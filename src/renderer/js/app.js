@@ -4,7 +4,7 @@ import * as A from './state.js';
 import { WebviewLayer } from './webviews.js';
 import { App } from './ui.js';
 import { paneSearch } from './search.js';
-import { hostOf } from './util.js';
+import { hostOf, matches } from './util.js';
 
 const pagesRoot = document.getElementById('pages');
 
@@ -94,6 +94,7 @@ function zoom(dir) {
 window.__fluxoZoom = zoom;
 
 const COMMANDS = {
+  'save-now': () => A.saveNow(true),
   'check-updates': () => checkUpdates(),
   'new-tab': () => A.openOverlay({ type: 'search', mode: 'new' }),
   'open-location': () => A.openOverlay({ type: 'search', mode: A.focusedTabId() ? 'location' : 'new' }),
@@ -261,6 +262,12 @@ await A.load();
 for (const tid of Object.keys(A.d().tabs)) layer.restorable.add(tid);
 checkDownloads();
 syncProfiles();
+// Prepara o texto do histórico e dos favoritos para a busca num momento ocioso:
+// assim até a primeira tecla na barra de pesquisa responde sem espera.
+(window.requestIdleCallback || setTimeout)(() => {
+  for (const list of Object.values(A.d().history)) for (const h of list) matches('', h.title, h.url);
+  for (const p of Object.values(A.d().profiles)) for (const b of p.bookmarks || []) matches('', b.title, b.url, b.folder);
+});
 // Primeiro uso: abre as boas-vindas por cima de tudo.
 if (!A.d().welcomed) A.rt.overlay = { type: 'welcome' };
 else if (!A.space().view) A.rt.inlineFocus++;

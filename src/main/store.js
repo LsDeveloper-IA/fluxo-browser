@@ -32,16 +32,41 @@ class Store {
     this.pending = data;
     this.last = data;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), 400);
+    this.timer = setTimeout(() => this.flushAsync(), 400);
+  }
+
+  // Gravação normal: fora da linha principal, para o processo principal
+  // (que entrega cliques e teclas às páginas) nunca ficar parado no disco.
+  async flushAsync() {
+    clearTimeout(this.timer);
+    if (!this.pending || this.writing) return;
+    const data = this.pending;
+    this.pending = null;
+    this.writing = true;
+    const gen = this.gen = (this.gen || 0) + 1;
+    const tmp = this.file + '.tmp-a';
+    try {
+      await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
+      await fs.promises.writeFile(tmp, JSON.stringify(data));
+      // Uma gravação imediata (ao fechar) passou na frente: ela é mais nova.
+      if (gen === this.gen) await fs.promises.rename(tmp, this.file);
+    } catch (err) {
+      console.error('[fluxo] falha ao salvar estado:', err);
+    }
+    this.writing = false;
+    if (this.pending) this.timer = setTimeout(() => this.flushAsync(), 400);
   }
 
   flush() {
     clearTimeout(this.timer);
-    if (!this.pending) return;
+    // Com uma gravação em andamento, grava de novo na hora: o app pode fechar antes dela terminar.
+    if (!this.pending && !this.writing) return;
+    const data = this.pending || this.last;
+    this.gen = (this.gen || 0) + 1;
     const tmp = this.file + '.tmp';
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(this.pending));
+      fs.writeFileSync(tmp, JSON.stringify(data));
       fs.renameSync(tmp, this.file);
     } catch (err) {
       console.error('[fluxo] falha ao salvar estado:', err);
