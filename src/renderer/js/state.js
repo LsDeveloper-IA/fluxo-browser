@@ -542,6 +542,13 @@ export function updateTab(tid, patch) {
 // folder: pasta de destino (só nas Fixadas). Pasta arrastada vira subpasta.
 export function moveItem(itemId, zone, index, folder = null) {
   const sp = space();
+  // Aba trazida de outro Space (arrastou, parou no pontinho e o Space trocou).
+  const moving = S.data.tabs[itemId];
+  if (moving && moving.spaceId !== sp.id) {
+    const nid = moveTabToSpace(itemId, sp.id, { reveal: false });
+    if (!nid) return;
+    itemId = nid;
+  } else if (!moving && (S.data.splits[itemId] || S.data.folders[itemId]) && (S.data.splits[itemId] || S.data.folders[itemId]).spaceId !== sp.id) return;
   const isSplit = !!S.data.splits[itemId];
   if (zone === 'pinned' && isSplit) return;
   const fo = S.data.folders[itemId];
@@ -566,6 +573,48 @@ export function moveItem(itemId, zone, index, folder = null) {
   if (t && zone !== 'pinned' && wasPinned) delete t.pinnedUrl;
   if (t) { if (zone === 'pinned' && folder) t.folder = folder; else delete t.folder; }
   commit();
+}
+
+// Leva uma aba para outro Space. Mesmo perfil: a página continua viva (mesma
+// sessão). Perfil diferente: reabre lá com o mesmo endereço (os logins são
+// outros) e a daqui vai para o arquivo. Devolve o id da aba no destino.
+export function moveTabToSpace(tid, targetId, { reveal = true } = {}) {
+  const t = S.data.tabs[tid];
+  const from = t && space(t.spaceId);
+  const to = space(targetId);
+  if (!t || !to || !from || from.id === to.id) return null;
+  let id = tid;
+  if (from.profileId === to.profileId) {
+    const g = splitOfTab(tid);
+    if (g) removeFromSplit(g, tid, from);
+    if (from.view === tid) from.view = nextView(from, tid);
+    from.pinned = from.pinned.filter((x) => x !== tid);
+    from.items = from.items.filter((x) => x !== tid);
+    if (t.pinnedUrl) delete t.pinnedUrl;
+    delete t.folder;
+    t.spaceId = to.id;
+    to.items.unshift(tid);
+  } else {
+    const url = t.url;
+    const extra = { title: t.title, favicon: t.favicon, customTitle: t.customTitle };
+    if (from.pinned.includes(tid)) { from.pinned = from.pinned.filter((x) => x !== tid); delete t.folder; delete t.pinnedUrl; from.items.unshift(tid); }
+    archiveTab(tid, { toast: false });
+    const nt = makeTab(to.id, url, extra);
+    if (!nt.customTitle) delete nt.customTitle;
+    to.items.unshift(nt.id);
+    id = nt.id;
+  }
+  if (reveal) { if (S.data.current !== to.id) setCurrentSpace(to.id); revealTab(id); }
+  else commit();
+  showToast(`Aba enviada para “${to.name}”`);
+  return id;
+}
+
+// Soltar uma aba nos Favoritos (fica favorita no perfil; a aba continua aberta).
+export function favoriteTab(tid) {
+  const t = S.data.tabs[tid];
+  if (!t || isFavorite(t.url, space(t.spaceId))) { commit({ save: false }); return; }
+  toggleFavorite(tid);
 }
 
 // ---------- Fixadas que saíram do endereço original ----------
