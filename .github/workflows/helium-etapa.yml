@@ -60,6 +60,7 @@ jobs:
           mkdir -p "$HELIUM_DIR"
           zstd -d -c --long=31 -T0 "$RUNNER_TEMP/estado/helium.tar.zst" | tar -x -C "$HELIUM_DIR"
           rm -rf "$RUNNER_TEMP/estado"
+          stat -f 'Data restaurada: %Fm %N' "$HELIUM_DIR/build/src/chrome/BUILD.gn" "$HELIUM_DIR/build/src/out/Default/build.ninja"
           echo "Restaurar estado: $(( ($(date +%s) - t0) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compilar
@@ -71,7 +72,10 @@ jobs:
         run: |
           t0=$(date +%s)
           mkdir -p "$RUNNER_TEMP/estado"
-          tar -c -C "$HELIUM_DIR" . | zstd -3 --long=31 -T0 -o "$RUNNER_TEMP/estado/helium.tar.zst"
+          # Datas com nanossegundos (pax): o siso compara as datas dos arquivos
+          # com as do .siso_fs_state; com datas arredondadas ele recompila tudo.
+          stat -f 'Data de referência: %Fm %N' "$HELIUM_DIR/build/src/chrome/BUILD.gn" "$HELIUM_DIR/build/src/out/Default/build.ninja"
+          tar --format pax -c -C "$HELIUM_DIR" . | zstd -3 --long=31 -T0 -o "$RUNNER_TEMP/estado/helium.tar.zst"
           echo "Estado: $(du -h "$RUNNER_TEMP/estado/helium.tar.zst" | cut -f1), compactado em $(( ($(date +%s) - t0) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Enviar estado
         if: steps.compilar.outputs.pronto == 'false'
