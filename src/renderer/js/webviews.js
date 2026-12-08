@@ -131,7 +131,8 @@ export class WebviewLayer {
     // A página ainda vai nascer (ver sync): recebe o foco assim que existir.
     if (!v) { this.pendingFocus = tid; return; }
     this.pendingFocus = null;
-    requestAnimationFrame(() => v.wv.focus());
+    // Não rouba o foco de quem está renomeando uma aba ou pasta na barra.
+    requestAnimationFrame(() => { if (!document.activeElement?.classList.contains('rename-input')) v.wv.focus(); });
   }
 
   // Posiciona as páginas sobre os slots visíveis; o resto fica escondido.

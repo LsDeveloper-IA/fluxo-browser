@@ -53,7 +53,7 @@ layer.ensureFor = (tid) => {
 Object.assign(A.fx, {
   destroy: (tid) => { layer.destroy(tid); delete A.rt.loading[tid]; delete A.rt.nav[tid]; },
   navigate: (tid, url) => { if (layer.has(tid)) layer.navigate(tid, url); },
-  focus: (tid) => setTimeout(() => { if (!A.rt.overlay) layer.focus(tid); }, 30),
+  focus: (tid) => setTimeout(() => { if (!A.rt.overlay && !A.rt.renaming) layer.focus(tid); }, 30),
   goBack: (tid) => layer.call(tid, (wv) => wv.goBack()),
   goForward: (tid) => layer.call(tid, (wv) => wv.goForward()),
   reload: (tid) => {
@@ -222,7 +222,7 @@ function syncProfiles() {
       fresh.forEach((p) => profileReady.add(p.id));
       layer.sync();
       const ft = A.focusedTabId();
-      if (ft && !A.rt.overlay && document.activeElement?.id !== 'iq') A.fx.focus(ft);
+      if (ft && !A.rt.overlay && !A.rt.renaming && document.activeElement?.id !== 'iq') A.fx.focus(ft);
     });
   fresh.forEach((p) => A.refreshExtensions(p.id));
 }
