@@ -117,9 +117,36 @@ function Sidebar() {
     leave.current = setTimeout(() => { A.rt.peek = false; A.commit({ save: false }); }, 280);
   };
   const onEnter = () => clearTimeout(leave.current);
+  const pane = useRef(null);
+  const swipe = useRef({ dx: 0, end: 0, lock: 0 });
+
+  // Dois dedos na horizontal sobre a barra trocam de Space. A lista segue os
+  // dedos só com transform (sem renderizar nada); ao soltar, troca ou volta.
+  const onWheel = (e) => {
+    const st = swipe.current;
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2 && !st.dx) return;
+    if (st.lock) { clearTimeout(st.lock); st.lock = setTimeout(() => { st.lock = 0; }, 250); return; } // inércia depois de trocar
+    const el = pane.current;
+    if (!el || D.spaces.length < 2) return;
+    st.dx += e.deltaX;
+    const w = el.clientWidth || 240;
+    const shown = Math.max(-w, Math.min(w, st.dx));
+    el.style.transition = 'none';
+    el.style.transform = `translateX(${-shown}px)`;
+    el.style.opacity = String(1 - Math.min(0.5, Math.abs(shown) / w));
+    clearTimeout(st.end);
+    st.end = setTimeout(() => {
+      const go = Math.abs(st.dx) > w * 0.28 ? Math.sign(st.dx) : 0;
+      st.dx = 0;
+      el.style.transition = 'transform .12s ease-out, opacity .12s ease-out';
+      el.style.transform = '';
+      el.style.opacity = '';
+      if (go) { st.lock = setTimeout(() => { st.lock = 0; }, 250); A.cycleSpace(go); }
+    }, 90);
+  };
 
   return html`
-    <aside class="sidebar" aria-label="Barra lateral" onMouseLeave=${onLeave} onMouseEnter=${onEnter}>
+    <aside class="sidebar" aria-label="Barra lateral" onMouseLeave=${onLeave} onMouseEnter=${onEnter} onWheel=${onWheel}>
       <div class="side-top drag">
         <div class="lights-space"></div>
         <div class="grow"></div>
@@ -143,7 +170,7 @@ function Sidebar() {
       <${Favorites} prof=${prof} />
 
       <div class="side-scroll">
-        <div class="space-pane" key=${sp.id}>
+        <div class="space-pane" key=${sp.id} ref=${pane}>
           <${PinnedSection} sp=${sp} />
           <${TodaySection} sp=${sp} />
         </div>
@@ -181,7 +208,14 @@ function UpdateChip() {
 }
 
 function Favorites({ prof }) {
-  if (!prof.favorites.length) return null;
+  const [over, setOver] = useState(false);
+  const dragTab = drag.id && A.tab(drag.id);
+  if (!prof.favorites.length && !dragTab) return null;
+  const drop = {
+    onDragOver: (e) => { if (!A.tab(drag.id)) return; e.preventDefault(); e.stopPropagation(); setOver(true); },
+    onDragLeave: () => setOver(false),
+    onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); const id = drag.id; drag.id = null; if (A.tab(id)) A.favoriteTab(id); },
+  };
   const menu = async (e, f) => {
     e.preventDefault();
     const id = await window.fluxo.popupMenu([{ id: 'open', label: 'Abrir' }, { id: 'copy', label: 'Copiar endereço' }, { type: 'separator' }, { id: 'rm', label: 'Remover dos favoritos' }]);
@@ -189,8 +223,11 @@ function Favorites({ prof }) {
     if (id === 'copy') window.fluxo.copyText(f.url);
     if (id === 'rm') A.removeFavorite(f.id);
   };
+  // Sem favoritos ainda: a área de soltar flutua por cima, sem empurrar a lista.
+  if (!prof.favorites.length) return html`
+    <div class="favs-ghost"><div class=${'drop-hint favs-drop' + (over ? ' drop-into' : '')} ...${drop}>Solte aqui para favoritar</div></div>`;
   return html`
-    <div class="favs" role="list" aria-label="Favoritos do perfil">
+    <div class=${'favs' + (over ? ' drop-into' : '')} role="list" aria-label="Favoritos do perfil" ...${drop}>
       ${prof.favorites.map((f) => html`
         <button role="listitem" key=${f.id} class="fav-tile" title=${f.title + '\n' + prettyUrl(f.url)} aria-label=${f.title} onClick=${() => A.openFavorite(f)} onContextMenu=${(e) => menu(e, f)}>
           <${Favicon} src=${f.favicon} label=${f.title || hostOf(f.url)} size=${20} />
@@ -198,8 +235,14 @@ function Favorites({ prof }) {
     </div>`;
 }
 
-// Arrastar e soltar entre Fixadas (e suas pastas) e Hoje.
+// Arrastar e soltar entre Fixadas (e suas pastas), Hoje, Favoritos e Spaces.
 const drag = { id: null };
+// Mostra as áreas de soltar logo depois do início (mexer no DOM durante o
+// dragstart cancela o arraste no Chromium).
+const dragBegan = () => setTimeout(() => A.commit({ save: false }), 0);
+// Se a aba arrastada some da tela (o Space trocou no meio), o dragend não
+// chega; o primeiro movimento do mouse sem botão encerra o arraste.
+window.addEventListener('mousemove', (e) => { if (drag.id && e.buttons === 0) { drag.id = null; A.commit({ save: false }); } });
 function dropProps(zone, index, setOver, folder = null, key = index) {
   return {
     onDragOver: (e) => { if (!drag.id) return; e.preventDefault(); e.stopPropagation(); setOver?.(key); },
@@ -348,13 +391,7 @@ async function tabMenu(e, tid, sp) {
   if (id === 'dup') A.duplicateTab(tid);
   if (id === 'copy') window.fluxo.copyText(t.url);
   if (id === 'archive') A.archiveTab(tid);
-  if (id && id.startsWith('move:')) {
-    // Outro Space pode ter outro perfil: abre lá com o mesmo endereço e arquiva aqui.
-    const target = id.slice(5);
-    A.archiveTab(tid, { toast: false });
-    A.openTab(t.url, { spaceId: target, background: false });
-    A.goSpace(target);
-  }
+  if (id && id.startsWith('move:')) A.moveTabToSpace(tid, id.slice(5));
 }
 
 function TabRow({ tid, sp, pinned, zone, index, over, setOver, depth = 0, folderId = null }) {
@@ -371,7 +408,7 @@ function TabRow({ tid, sp, pinned, zone, index, over, setOver, depth = 0, folder
     <div class=${'row tab-row' + (active || (pinned && inView) ? ' active' : '') + (over ? ' drop-over' : '') + (loaded ? '' : ' unloaded') + (changed ? ' pin-changed' : '')}
       style=${depth ? { '--depth': depth } : null}
       draggable=${renaming ? 'false' : 'true'}
-      onDragStart=${(e) => { drag.id = tid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.url); }}
+      onDragStart=${(e) => { drag.id = tid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.url); dragBegan(); }}
       onDragEnd=${() => { drag.id = null; setOver?.(null); A.commit({ save: false }); }}
       ...${dropProps(zone, index, setOver, folderId, pinned ? tid : index)}
       onContextMenu=${(e) => tabMenu(e, tid, sp)}>
@@ -420,6 +457,8 @@ function SplitRow({ g, sp, index, over, setOver }) {
 
 function SpaceSwitcher() {
   const D = A.d();
+  const [over, setOver] = useState(null);
+  const hover = useRef(0);
   const menu = async (e, x, i) => {
     e.preventDefault();
     const id = await window.fluxo.popupMenu([
@@ -443,7 +482,16 @@ function SpaceSwitcher() {
       ${D.spaces.map((x, i) => {
         const c = A.themed(A.colorOf(x));
         const on = x.id === D.current;
-        return html`<button key=${x.id} class=${'space-dot' + (on ? ' on' : '')} style=${{ '--sc': c.accent }}
+        return html`<button key=${x.id} class=${'space-dot' + (on ? ' on' : '') + (over === x.id ? ' drop-into' : '')} style=${{ '--sc': c.accent }}
+          onDragOver=${(e) => {
+            if (!A.tab(drag.id)) return;
+            e.preventDefault();
+            if (over !== x.id) setOver(x.id);
+            // Parar em cima do pontinho troca de Space; aí dá para soltar no lugar exato da lista.
+            if (!on && !hover.current) hover.current = setTimeout(() => { hover.current = 0; A.goSpace(x.id); }, 450);
+          }}
+          onDragLeave=${() => { clearTimeout(hover.current); hover.current = 0; setOver(null); }}
+          onDrop=${(e) => { e.preventDefault(); clearTimeout(hover.current); hover.current = 0; setOver(null); const id = drag.id; drag.id = null; if (A.tab(id)) A.moveTabToSpace(id, x.id); }}
           aria-label=${`Space ${x.name}${i < 9 ? ` (${MOD}${i + 1})` : ''}`} aria-pressed=${on} title=${`${x.name}${i < 9 ? ` · ${MOD}${i + 1}` : ''}`}
           onClick=${() => A.goSpace(x.id)} onContextMenu=${(e) => menu(e, x, i)}><span class="pip"></span></button>`;
       })}

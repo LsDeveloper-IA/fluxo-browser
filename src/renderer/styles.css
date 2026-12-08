@@ -711,3 +711,8 @@ kbd { font: 500 11px var(--font); padding: 2px 6px; border-radius: 5px; backgrou
 .pin-slash { margin: 0 -4px; color: var(--muted); font-weight: 500; }
 .theme-vidro .rename-input { background: rgba(255, 255, 255, .1); }
 .theme-vidro .pin-reset:hover { background: rgba(255, 255, 255, .12); }
+.favs.drop-into { border-radius: 10px; }
+.favs-ghost { position: relative; height: 0; z-index: 5; }
+.favs-ghost .favs-drop { position: absolute; left: 0; right: 0; top: 0; margin: 0; background: rgba(255, 255, 255, .9); }
+.theme-vidro .favs-ghost .favs-drop { background: rgba(28, 28, 36, .94); border-color: rgba(255, 255, 255, .25); }
+.space-dot.drop-into { box-shadow: 0 0 0 2px var(--accent); border-radius: 8px; }
