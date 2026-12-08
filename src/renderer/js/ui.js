@@ -223,9 +223,11 @@ function Favorites({ prof }) {
     if (id === 'copy') window.fluxo.copyText(f.url);
     if (id === 'rm') A.removeFavorite(f.id);
   };
+  // Sem favoritos ainda: a área de soltar flutua por cima, sem empurrar a lista.
+  if (!prof.favorites.length) return html`
+    <div class="favs-ghost"><div class=${'drop-hint favs-drop' + (over ? ' drop-into' : '')} ...${drop}>Solte aqui para favoritar</div></div>`;
   return html`
-    <div class=${'favs' + (over ? ' drop-into' : '') + (dragTab && !prof.favorites.length ? ' favs-empty' : '')} role="list" aria-label="Favoritos do perfil" ...${drop}>
-      ${dragTab && !prof.favorites.length && html`<div class="drop-hint">Solte aqui para favoritar</div>`}
+    <div class=${'favs' + (over ? ' drop-into' : '')} role="list" aria-label="Favoritos do perfil" ...${drop}>
       ${prof.favorites.map((f) => html`
         <button role="listitem" key=${f.id} class="fav-tile" title=${f.title + '\n' + prettyUrl(f.url)} aria-label=${f.title} onClick=${() => A.openFavorite(f)} onContextMenu=${(e) => menu(e, f)}>
           <${Favicon} src=${f.favicon} label=${f.title || hostOf(f.url)} size=${20} />
