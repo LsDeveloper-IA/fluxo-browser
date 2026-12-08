@@ -34,8 +34,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PEDIDO: ${{ inputs.ref }}
-          # Push: etapas curtas para testar a retomada. Voltar para 290 depois.
-          MINUTOS: ${{ inputs.minutos || '45' }}
+          # Push: build real. Para testar a retomada rápido, dispare com minutos=45.
+          MINUTOS: ${{ inputs.minutos || '290' }}
         run: |
           ref="$PEDIDO"
           if [ -z "$ref" ]; then
