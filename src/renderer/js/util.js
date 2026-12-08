@@ -39,7 +39,7 @@ export function hostOf(url) {
 }
 
 export function titleOf(tab) {
-  return tab?.title || hostOf(tab?.url) || 'Nova aba';
+  return tab?.customTitle || tab?.title || hostOf(tab?.url) || 'Nova aba';
 }
 
 export function initial(text) {

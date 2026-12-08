@@ -58,6 +58,7 @@ function freshState() {
     ],
     tabs: {},
     splits: {},
+    folders: {},
     archive: [],
     history: {},
     downloads: [],
@@ -73,6 +74,7 @@ function sanitize(s) {
   if (!s || s.v !== 1 || !Array.isArray(s.spaces) || !s.spaces.length) return freshState();
   s.tabs ||= {};
   s.splits ||= {};
+  s.folders = s.folders && typeof s.folders === 'object' ? s.folders : {};
   s.archive ||= [];
   s.history ||= {};
   s.profiles ||= {};
@@ -94,8 +96,19 @@ function sanitize(s) {
   }
   for (const sp of s.spaces) {
     if (!s.profiles[sp.profileId]) s.profiles[sp.profileId] = { id: sp.profileId, name: 'Perfil de ' + sp.name, favorites: [], bookmarks: [], adblock: true };
-    sp.pinned = (sp.pinned || []).filter((id) => s.tabs[id]);
+    sp.pinned = (sp.pinned || []).filter((id) => s.tabs[id] || s.folders[id]?.spaceId === sp.id);
     sp.items = (sp.items || []).filter((id) => s.tabs[id] || s.splits[id]);
+  }
+  // Pastas: só existem dentro das Fixadas do próprio Space.
+  for (const f of Object.values(s.folders)) {
+    const sp = s.spaces.find((x) => x.id === f.spaceId);
+    if (!sp || !sp.pinned.includes(f.id)) { delete s.folders[f.id]; continue; }
+    f.name ||= 'Pasta';
+  }
+  for (const f of Object.values(s.folders)) if (f.parent && !s.folders[f.parent]) f.parent = null;
+  for (const t of Object.values(s.tabs)) {
+    const f = t.folder && s.folders[t.folder];
+    if (t.folder && (!f || f.spaceId !== t.spaceId || !s.spaces.find((x) => x.id === t.spaceId)?.pinned.includes(t.id))) delete t.folder;
   }
   for (const sp of Object.values(s.splits)) {
     sp.panes = sp.panes.filter((id) => id && s.tabs[id]);
@@ -132,6 +145,7 @@ export const rt = {
   toast: null,
   fullscreen: false,
   peek: false,
+  renaming: null, // id da aba ou pasta com o nome em edição na barra
   inlineFocus: 0, // muda para pedir foco na barra da tela inicial do Space
   ext: {}, // profileId -> lista de extensões instaladas (vem do processo principal)
 };
@@ -396,8 +410,9 @@ function nextView(sp, leaving) {
   const list = sp.items.filter((x) => x !== leaving);
   const i = sp.items.indexOf(leaving);
   if (i < 0) {
-    const pi = sp.pinned.indexOf(leaving);
-    return sp.pinned.filter((x) => x !== leaving)[pi] || list[0] || null;
+    const tabs = sp.pinned.filter((x) => S.data.tabs[x]);
+    const pi = tabs.indexOf(leaving);
+    return tabs.filter((x) => x !== leaving)[pi] || list[0] || null;
   }
   return list[Math.min(i, list.length - 1)] || null;
 }
@@ -464,6 +479,7 @@ export function togglePin(tid = focusedTabId()) {
     sp.pinned = sp.pinned.filter((x) => x !== tid);
     if (!splitOfTab(tid)) sp.items.unshift(tid);
     delete t.pinnedUrl;
+    delete t.folder;
     showToast('Aba desafixada');
   } else {
     sp.pinned.push(tid);
@@ -523,10 +539,23 @@ export function updateTab(tid, patch) {
 }
 
 // Reordenar arrastando: move uma aba para fixadas/hoje numa posição.
-export function moveItem(itemId, zone, index) {
+// folder: pasta de destino (só nas Fixadas). Pasta arrastada vira subpasta.
+export function moveItem(itemId, zone, index, folder = null) {
   const sp = space();
   const isSplit = !!S.data.splits[itemId];
   if (zone === 'pinned' && isSplit) return;
+  const fo = S.data.folders[itemId];
+  if (fo) {
+    if (zone !== 'pinned') return;
+    if (folder && (folder === itemId || folderPath(folder).includes(itemId))) return;
+    if (folder && folderPath(folder).length + subtreeDepth(itemId) > MAX_FOLDER_DEPTH) { showToast('Limite de 5 níveis de pastas'); commit({ save: false }); return; }
+    fo.parent = folder;
+    const from = sp.pinned.indexOf(itemId);
+    sp.pinned.splice(from, 1);
+    sp.pinned.splice(Math.max(0, Math.min(from < index ? index - 1 : index, sp.pinned.length)), 0, itemId);
+    commit();
+    return;
+  }
   const wasPinned = sp.pinned.includes(itemId);
   sp.pinned = sp.pinned.filter((x) => x !== itemId);
   sp.items = sp.items.filter((x) => x !== itemId);
@@ -535,7 +564,157 @@ export function moveItem(itemId, zone, index) {
   const t = S.data.tabs[itemId];
   if (t && zone === 'pinned' && !wasPinned) t.pinnedUrl = t.url;
   if (t && zone !== 'pinned' && wasPinned) delete t.pinnedUrl;
+  if (t) { if (zone === 'pinned' && folder) t.folder = folder; else delete t.folder; }
   commit();
+}
+
+// ---------- Fixadas que saíram do endereço original ----------
+const noHash = (u) => (u || '').split('#')[0];
+export function pinChanged(t) {
+  return !!(t?.pinnedUrl && noHash(t.url) !== noHash(t.pinnedUrl));
+}
+
+// Volta a fixada ao endereço dela. separate (⌘-clique): a página atual
+// continua numa aba nova em Hoje, sem perder nada.
+export function resetPinned(tid, { separate = false } = {}) {
+  const t = S.data.tabs[tid];
+  if (!t || !pinChanged(t)) return;
+  if (separate) openTab(t.url, { spaceId: t.spaceId, background: true });
+  t.url = t.pinnedUrl;
+  fx.navigate(tid, t.url);
+  if (separate) showToast('A página continua numa aba nova em Hoje');
+  revealTab(tid);
+}
+
+export function pinCurrentUrl(tid) {
+  const t = S.data.tabs[tid];
+  if (!t || !t.pinnedUrl) return;
+  t.pinnedUrl = t.url;
+  showToast('Este passa a ser o endereço da aba fixada');
+  commit();
+}
+
+// ---------- Renomear (aba ou pasta) ----------
+export function startRename(id) { rt.renaming = id; commit({ save: false }); }
+export function finishRename(id, value) {
+  rt.renaming = null;
+  const name = value == null ? null : value.replace(/\s+/g, ' ').trim();
+  const t = S.data.tabs[id];
+  const f = S.data.folders[id];
+  if (name != null && t) {
+    // Nome vazio volta a usar o título da página.
+    if (name && name !== t.title) t.customTitle = name; else delete t.customTitle;
+    commit();
+    return;
+  }
+  if (name && f) { f.name = name; commit(); return; }
+  commit({ save: false });
+}
+
+// ---------- Pastas (dentro das Fixadas) ----------
+export const MAX_FOLDER_DEPTH = 5;
+export const folder = (id) => S.data.folders[id];
+// Pasta-mãe de um item das Fixadas (aba ou pasta).
+export function parentOf(id) {
+  const t = S.data.tabs[id];
+  if (t) return t.folder || null;
+  return S.data.folders[id]?.parent || null;
+}
+// Pastas de cima para baixo até esta (inclusive).
+export function folderPath(fid) {
+  const out = [];
+  for (let f = S.data.folders[fid]; f && out.length < 50; f = S.data.folders[f.parent]) out.unshift(f.id);
+  return out;
+}
+export function childrenOf(sp, parent) {
+  return sp.pinned.filter((id) => parentOf(id) === parent);
+}
+function subtreeDepth(fid) {
+  const sp = space(S.data.folders[fid].spaceId);
+  const subs = childrenOf(sp, fid).filter((id) => S.data.folders[id]);
+  return 1 + Math.max(0, ...subs.map(subtreeDepth));
+}
+// Abas da pasta e das subpastas.
+export function folderTabs(fid) {
+  const sp = space(S.data.folders[fid]?.spaceId);
+  if (!sp) return [];
+  return childrenOf(sp, fid).flatMap((id) => (S.data.folders[id] ? folderTabs(id) : [id]));
+}
+
+export function createFolder({ spaceId = S.data.current, tabs = [], before = null, parent = null } = {}) {
+  const sp = space(spaceId);
+  if (parent && folderPath(parent).length >= MAX_FOLDER_DEPTH) { showToast('Limite de 5 níveis de pastas'); commit({ save: false }); return null; }
+  const f = { id: uid('f'), spaceId: sp.id, name: 'Nova pasta', open: true, parent };
+  S.data.folders[f.id] = f;
+  const at = before ? sp.pinned.indexOf(before) : -1;
+  if (at >= 0) sp.pinned.splice(at, 0, f.id); else sp.pinned.push(f.id);
+  for (const tid of tabs) {
+    const t = S.data.tabs[tid];
+    if (!t) continue;
+    if (!sp.pinned.includes(tid)) {
+      sp.items = sp.items.filter((x) => x !== tid);
+      sp.pinned.push(tid);
+      t.pinnedUrl = t.url;
+    }
+    t.folder = f.id;
+  }
+  rt.renaming = f.id;
+  commit();
+  return f.id;
+}
+
+export function toggleFolder(fid, open) {
+  const f = S.data.folders[fid];
+  if (!f) return;
+  f.open = open ?? !f.open;
+  commit();
+}
+
+// Desagrupar: o conteúdo sobe um nível, no lugar da pasta.
+export function unpackFolder(fid) {
+  const f = S.data.folders[fid];
+  if (!f) return;
+  const sp = space(f.spaceId);
+  for (const id of childrenOf(sp, fid)) {
+    if (S.data.tabs[id]) { if (f.parent) S.data.tabs[id].folder = f.parent; else delete S.data.tabs[id].folder; }
+    else S.data.folders[id].parent = f.parent;
+  }
+  sp.pinned = sp.pinned.filter((x) => x !== fid);
+  delete S.data.folders[fid];
+  commit();
+}
+
+// Excluir: as abas vão para o arquivo (dá para reabrir de lá).
+export function deleteFolder(fid) {
+  const f = S.data.folders[fid];
+  if (!f) return;
+  const sp = space(f.spaceId);
+  const tabs = folderTabs(fid);
+  const subs = [];
+  const walk = (id) => { subs.push(id); childrenOf(sp, id).filter((x) => S.data.folders[x]).forEach(walk); };
+  walk(fid);
+  for (const tid of tabs) {
+    const t = S.data.tabs[tid];
+    sp.pinned = sp.pinned.filter((x) => x !== tid);
+    if (t.pinnedUrl) t.url = t.pinnedUrl;
+    delete t.pinnedUrl;
+    delete t.folder;
+    sp.items.unshift(tid);
+    archiveTab(tid, { toast: false });
+  }
+  sp.pinned = sp.pinned.filter((x) => !subs.includes(x));
+  subs.forEach((id) => delete S.data.folders[id]);
+  showToast(`Pasta “${f.name}” excluída${tabs.length ? `: ${tabs.length} ${tabs.length === 1 ? 'aba foi' : 'abas foram'} para o arquivo` : ''}`);
+  commit();
+}
+
+// Descarrega as abas abertas da pasta (menos a que está na tela).
+export function unloadFolder(fid) {
+  const sp = space(S.data.folders[fid]?.spaceId);
+  if (!sp) return;
+  const shown = visiblePanes(sp).map((p) => p.id);
+  for (const tid of folderTabs(fid)) if (!shown.includes(tid)) fx.destroy(tid);
+  commit({ save: false });
 }
 
 // ---------- Split view ----------
@@ -722,6 +901,7 @@ export async function deleteSpace(id) {
   const tabIds = Object.values(S.data.tabs).filter((t) => t.spaceId === id).map((t) => t.id);
   tabIds.forEach((tid) => { fx.destroy(tid); delete S.data.tabs[tid]; });
   Object.values(S.data.splits).filter((g) => g.spaceId === id).forEach((g) => delete S.data.splits[g.id]);
+  Object.values(S.data.folders).filter((f) => f.spaceId === id).forEach((f) => delete S.data.folders[f.id]);
   S.data.archive = S.data.archive.filter((a) => a.spaceId !== id);
   S.data.spaces = S.data.spaces.filter((x) => x.id !== id);
   const orphan = !S.data.spaces.some((x) => x.profileId === sp.profileId);

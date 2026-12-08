@@ -26,6 +26,8 @@ const PATHS = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v5h5"/><path d="M12 8v4.5l3 2"/>',
+  folderOpen: '<path d="M3.5 17V7.5a2 2 0 0 1 2-2h4l2 2.2h6a2 2 0 0 1 2 2v1"/><path d="M3.5 17l2.3-5.6a1.5 1.5 0 0 1 1.4-.9h13.1a1 1 0 0 1 .9 1.4L19 17.6a2 2 0 0 1-1.8 1.4H5.5a2 2 0 0 1-2-2z"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   pause: '<path d="M9 6v12M15 6v12"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
@@ -196,26 +198,93 @@ function Favorites({ prof }) {
     </div>`;
 }
 
-// Arrastar e soltar entre Fixadas e Hoje.
+// Arrastar e soltar entre Fixadas (e suas pastas) e Hoje.
 const drag = { id: null };
-function dropProps(zone, index, setOver) {
+function dropProps(zone, index, setOver, folder = null, key = index) {
   return {
-    onDragOver: (e) => { if (!drag.id) return; e.preventDefault(); e.stopPropagation(); setOver?.(index); },
+    onDragOver: (e) => { if (!drag.id) return; e.preventDefault(); e.stopPropagation(); setOver?.(key); },
     onDragLeave: () => setOver?.(null),
-    onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver?.(null); if (drag.id) A.moveItem(drag.id, zone, index); drag.id = null; },
+    onDrop: (e) => { e.preventDefault(); e.stopPropagation(); setOver?.(null); if (drag.id) A.moveItem(drag.id, zone, index, folder); drag.id = null; },
   };
 }
 
+// Campo de renomear no lugar do nome (Enter salva, Esc cancela, vazio volta ao título da página).
+function RenameInput({ id, value }) {
+  const ref = useRef(null);
+  const done = useRef(false);
+  // O valor entra só ao abrir: renderizações seguintes (páginas carregando) não apagam o que foi digitado.
+  useLayoutEffect(() => { const el = ref.current; if (!el) return; el.value = value; el.focus(); el.select(); }, []);
+  const finish = (v) => { if (done.current) return; done.current = true; A.finishRename(id, v); };
+  return html`<input ref=${ref} class="rename-input" aria-label="Novo nome" spellcheck="false"
+    onClick=${(e) => e.stopPropagation()} onDblClick=${(e) => e.stopPropagation()}
+    onKeyDown=${(e) => { e.stopPropagation(); if (e.key === 'Enter') finish(e.currentTarget.value); if (e.key === 'Escape') finish(null); }}
+    onBlur=${(e) => finish(e.currentTarget.value)} />`;
+}
+
+// Fixadas em árvore: pastas (até 5 níveis) e abas. Pasta fechada ainda
+// mostra a aba que está na tela, como no Arc.
 function PinnedSection({ sp }) {
   const [over, setOver] = useState(null);
   const show = sp.pinned.length > 0 || drag.id;
   if (!show) return null;
+  const shown = A.visiblePanes(sp).map((p) => p.id);
+  const rows = [];
+  const walk = (parent, depth) => {
+    for (const id of A.childrenOf(sp, parent)) {
+      const f = A.folder(id);
+      if (!f) { rows.push(html`<${TabRow} key=${id} tid=${id} sp=${sp} pinned zone="pinned" index=${sp.pinned.indexOf(id)} depth=${depth} folderId=${parent} over=${over === id} setOver=${setOver} />`); continue; }
+      rows.push(html`<${FolderRow} key=${id} f=${f} sp=${sp} depth=${depth} over=${over} setOver=${setOver} />`);
+      if (f.open) walk(id, depth + 1);
+      else for (const tid of A.folderTabs(id)) if (shown.includes(tid)) rows.push(html`<${TabRow} key=${tid} tid=${tid} sp=${sp} pinned zone="pinned" index=${sp.pinned.indexOf(tid)} depth=${depth + 1} folderId=${A.parentOf(tid)} over=${over === tid} setOver=${setOver} />`);
+    }
+  };
+  walk(null, 0);
   return html`
-    <section class="sec" ...${dropProps('pinned', sp.pinned.length, setOver)}>
-      <div class="sec-head"><span>Fixadas</span></div>
-      ${sp.pinned.map((id, i) => html`<${TabRow} key=${id} tid=${id} sp=${sp} pinned zone="pinned" index=${i} over=${over === i} setOver=${setOver} />`)}
+    <section class="sec" ...${dropProps('pinned', sp.pinned.length, setOver, null, 'end')}
+      onContextMenu=${async (e) => { e.preventDefault(); if (await window.fluxo.popupMenu([{ id: 'nf', label: 'Nova pasta' }]) === 'nf') A.createFolder({ spaceId: sp.id }); }}>
+      <div class="sec-head"><span>Fixadas</span><span class="grow"></span>
+        <button class="text-btn hover-only" title="Nova pasta" aria-label="Nova pasta" onClick=${() => A.createFolder({ spaceId: sp.id })}><${Icon} n="plus" s=${12} w=${2.2} /></button>
+      </div>
+      ${rows}
       ${!sp.pinned.length && html`<div class="drop-hint">Solte aqui para fixar neste Space</div>`}
     </section>`;
+}
+
+async function folderMenu(e, f, sp) {
+  e.preventDefault();
+  e.stopPropagation();
+  const id = await window.fluxo.popupMenu([
+    { id: 'ren', label: 'Renomear pasta' },
+    { id: 'sub', label: 'Nova subpasta', enabled: A.folderPath(f.id).length < A.MAX_FOLDER_DEPTH },
+    { id: 'unload', label: 'Descarregar abas da pasta' },
+    { type: 'separator' },
+    { id: 'unpack', label: 'Desagrupar pasta' },
+    { id: 'del', label: 'Excluir pasta (abas vão para o arquivo)' },
+  ]);
+  if (id === 'ren') A.startRename(f.id);
+  if (id === 'sub') A.createFolder({ spaceId: sp.id, parent: f.id });
+  if (id === 'unload') A.unloadFolder(f.id);
+  if (id === 'unpack') A.unpackFolder(f.id);
+  if (id === 'del') A.deleteFolder(f.id);
+}
+
+function FolderRow({ f, sp, depth, over, setOver }) {
+  const renaming = A.rt.renaming === f.id;
+  const into = 'in:' + f.id;
+  return html`
+    <div class=${'row folder-row' + (over === f.id ? ' drop-over' : '') + (over === into ? ' drop-into' : '')} style=${{ '--depth': depth }}
+      draggable=${renaming ? 'false' : 'true'}
+      onDragStart=${(e) => { drag.id = f.id; e.dataTransfer.effectAllowed = 'move'; }}
+      onDragEnd=${() => { drag.id = null; setOver?.(null); A.commit({ save: false }); }}
+      ...${dropProps('pinned', sp.pinned.length, setOver, f.id, into)}
+      onContextMenu=${(e) => folderMenu(e, f, sp)}>
+      <button class="row-main" aria-expanded=${f.open} onClick=${() => !renaming && A.toggleFolder(f.id)} title=${f.name}>
+        <span class="row-ico folder-ico"><${Icon} n=${f.open ? 'folderOpen' : 'folder'} s=${16} /></span>
+        ${renaming
+          ? html`<${RenameInput} id=${f.id} value=${f.name} />`
+          : html`<span class="grow ellipsis" onDblClick=${(e) => { e.stopPropagation(); A.startRename(f.id); }}>${f.name}</span>`}
+      </button>
+    </div>`;
 }
 
 function TodaySection({ sp }) {
@@ -243,8 +312,21 @@ async function tabMenu(e, tid, sp) {
   if (!t) return;
   const pinned = sp.pinned.includes(tid);
   const others = A.d().spaces.filter((x) => x.id !== sp.id);
+  const folders = Object.values(A.d().folders).filter((f) => f.spaceId === sp.id && f.id !== t.folder);
+  const changed = pinned && A.pinChanged(t);
   const id = await window.fluxo.popupMenu([
+    ...(changed ? [
+      { id: 'reset', label: 'Voltar ao endereço fixado' },
+      { id: 'keep', label: 'Fixar este endereço' },
+      { type: 'separator' },
+    ] : []),
     { id: 'pin', label: pinned ? 'Desafixar' : 'Fixar neste Space' },
+    { id: 'rename', label: 'Renomear' },
+    { id: 'newfolder', label: pinned ? 'Nova pasta com esta aba' : 'Fixar numa pasta nova' },
+    ...(folders.length || t.folder ? [{ label: 'Mover para a pasta', submenu: [
+      ...(t.folder ? [{ id: 'unfolder', label: 'Fora das pastas' }] : []),
+      ...folders.map((f) => ({ id: 'folder:' + f.id, label: A.folderPath(f.id).map((x) => A.folder(x).name).join(' › ') })),
+    ] }] : []),
     { id: 'fav', label: A.isFavorite(t.url, sp) ? 'Remover dos favoritos' : 'Favoritar (vale para o perfil)' },
     { type: 'separator' },
     { id: 'split', label: 'Abrir ao lado (split view)' },
@@ -255,6 +337,12 @@ async function tabMenu(e, tid, sp) {
     { id: 'archive', label: pinned ? `Descarregar (${MOD}W)` : `Arquivar (${MOD}W)` },
   ]);
   if (id === 'pin') A.togglePin(tid);
+  if (id === 'reset') A.resetPinned(tid);
+  if (id === 'keep') A.pinCurrentUrl(tid);
+  if (id === 'rename') A.startRename(tid);
+  if (id === 'newfolder') A.createFolder({ spaceId: sp.id, tabs: [tid], before: pinned ? tid : null, parent: pinned ? t.folder || null : null });
+  if (id === 'unfolder') A.moveItem(tid, 'pinned', sp.pinned.length, null);
+  if (id && id.startsWith('folder:')) A.moveItem(tid, 'pinned', sp.pinned.length, id.slice(7));
   if (id === 'fav') A.toggleFavorite(tid);
   if (id === 'split') A.openInSplit(t.url, A.focusedTabId(sp) !== tid ? A.focusedTabId(sp) : tid);
   if (id === 'dup') A.duplicateTab(tid);
@@ -269,22 +357,35 @@ async function tabMenu(e, tid, sp) {
   }
 }
 
-function TabRow({ tid, sp, pinned, zone, index, over, setOver }) {
+function TabRow({ tid, sp, pinned, zone, index, over, setOver, depth = 0, folderId = null }) {
   const t = A.tab(tid);
   if (!t) return null;
   const active = A.visiblePanes(sp).some((p) => p.id === tid) && !A.currentSplit(sp);
   const inView = A.visiblePanes(sp).some((p) => p.id === tid);
   const loaded = !pinned || inView || window.__fluxoHasView?.(tid);
+  const renaming = A.rt.renaming === tid;
+  // Fixada que saiu do endereço original: o ícone vira "voltar" e aparece uma barra antes do nome.
+  const changed = pinned && A.pinChanged(t);
+  const icon = A.rt.loading[tid] ? html`<span class="spinner small"></span>` : html`<${Favicon} src=${t.favicon} label=${titleOf(t)} />`;
   return html`
-    <div class=${'row tab-row' + (active || (pinned && inView) ? ' active' : '') + (over ? ' drop-over' : '') + (loaded ? '' : ' unloaded')}
-      draggable="true"
+    <div class=${'row tab-row' + (active || (pinned && inView) ? ' active' : '') + (over ? ' drop-over' : '') + (loaded ? '' : ' unloaded') + (changed ? ' pin-changed' : '')}
+      style=${depth ? { '--depth': depth } : null}
+      draggable=${renaming ? 'false' : 'true'}
       onDragStart=${(e) => { drag.id = tid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.url); }}
       onDragEnd=${() => { drag.id = null; setOver?.(null); A.commit({ save: false }); }}
-      ...${dropProps(zone, index, setOver)}
+      ...${dropProps(zone, index, setOver, folderId, pinned ? tid : index)}
       onContextMenu=${(e) => tabMenu(e, tid, sp)}>
-      <button class="row-main" onClick=${() => A.revealTab(tid)} title=${titleOf(t) + '\n' + prettyUrl(t.url)}>
-        <span class="row-ico">${A.rt.loading[tid] ? html`<span class="spinner small"></span>` : html`<${Favicon} src=${t.favicon} label=${titleOf(t)} />`}</span>
-        <span class="grow ellipsis">${titleOf(t)}</span>
+      <button class="row-main" onClick=${() => !renaming && A.revealTab(tid)} title=${titleOf(t) + '\n' + prettyUrl(t.url)}>
+        ${changed
+          ? html`<span class="row-ico pin-reset" role="button" tabindex="-1" aria-label="Voltar ao endereço fixado"
+              title=${`Voltar ao endereço fixado\n${MOD}-clique: a página atual continua numa aba nova`}
+              onClick=${(e) => { e.stopPropagation(); A.resetPinned(tid, { separate: e.metaKey || e.ctrlKey }); }}>
+              <span class="pin-fav">${icon}</span><span class="pin-back"><${Icon} n="restore" s=${14} w=${2.2} /></span></span>
+            <span class="pin-slash" aria-hidden="true">/</span>`
+          : html`<span class="row-ico">${icon}</span>`}
+        ${renaming
+          ? html`<${RenameInput} id=${tid} value=${titleOf(t)} />`
+          : html`<span class="grow ellipsis" onDblClick=${(e) => { e.stopPropagation(); A.startRename(tid); }}>${titleOf(t)}</span>`}
       </button>
       <button class="row-x" aria-label=${(pinned ? 'Descarregar ' : 'Arquivar ') + titleOf(t)} title=${(pinned ? 'Descarregar' : 'Arquivar') + ` (${MOD}W)`} onClick=${() => A.archiveTab(tid)}>
         <${Icon} n="x" s=${13} w=${2.2} />
